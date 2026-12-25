@@ -75,40 +75,7 @@ jobs:
         env:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
-        run: |
-          python - << 'EOF'
-          import json, os, urllib.request
-
-          api_key = os.environ["ENZONIC_API_KEY"].strip()
-          server_id = os.environ["ENZONIC_SERVER_ID"].strip()
-          headers = {
-              "Authorization": f"Bearer {api_key}",
-              "Accept": "application/json",
-          }
-
-          req_info = urllib.request.Request(
-              f"https://reseller.enzonic.com/api/v1/servers/{server_id}",
-              headers=headers,
-              method="GET",
-          )
-          with urllib.request.urlopen(req_info, timeout=20) as resp:
-              info_data = json.loads(resp.read().decode("utf-8"))
-
-          attrs = info_data.get("attributes") or info_data.get("data", {}).get("attributes") or info_data
-          srv_name = str(attrs.get("name") or "").strip()
-          if srv_name and "nebula" not in srv_name.casefold():
-              raise RuntimeError(f"Refusing deploy: server name {srv_name!r} does not appear to be Nebula Manager.")
-
-          req_res = urllib.request.Request(
-              f"https://reseller.enzonic.com/api/v1/servers/{server_id}/resources",
-              headers=headers,
-              method="GET",
-          )
-          with urllib.request.urlopen(req_res, timeout=20) as resp:
-              res_data = json.loads(resp.read().decode("utf-8"))
-          res_attrs = res_data.get("attributes") or res_data.get("data", {}).get("attributes") or res_data
-          print(f"Verified Enzonic server {server_id} ({srv_name or 'unnamed'}), current_state={res_attrs.get('current_state')}")
-          EOF
+        run: python qa/enzonic_deploy.py verify
 
       - name: Verify SSH known_hosts format & upload Nebula_manager.py + requirements.txt via SFTP
         env:
@@ -171,44 +138,4 @@ jobs:
         env:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
-        run: |
-          python - << 'EOF'
-          import json, os, time, urllib.request
-
-          api_key = os.environ["ENZONIC_API_KEY"].strip()
-          server_id = os.environ["ENZONIC_SERVER_ID"].strip()
-          headers = {
-              "Authorization": f"Bearer {api_key}",
-              "Accept": "application/json",
-              "Content-Type": "application/json",
-          }
-
-          req_power = urllib.request.Request(
-              f"https://reseller.enzonic.com/api/v1/servers/{server_id}/power",
-              data=json.dumps({"signal": "restart"}).encode("utf-8"),
-              headers=headers,
-              method="POST",
-          )
-          with urllib.request.urlopen(req_power, timeout=20) as resp:
-              if resp.status not in (200, 202, 204):
-                  raise RuntimeError(f"Unexpected power restart HTTP status: {resp.status}")
-          print("Enzonic bot-process restart signal accepted.")
-
-          for attempt in range(1, 13):
-              time.sleep(5)
-              req_res = urllib.request.Request(
-                  f"https://reseller.enzonic.com/api/v1/servers/{server_id}/resources",
-                  headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
-                  method="GET",
-              )
-              with urllib.request.urlopen(req_res, timeout=20) as resp:
-                  res_data = json.loads(resp.read().decode("utf-8"))
-              attrs = res_data.get("attributes") or res_data.get("data", {}).get("attributes") or res_data
-              state = str(attrs.get("current_state") or "").lower()
-              print(f"Poll {attempt}/12: current_state={state}")
-              if state == "running":
-                  print("Enzonic bot process verified running.")
-                  break
-          else:
-              raise RuntimeError("Bot process did not reach 'running' state within 60s after restart.")
-          EOF
+        run: python qa/enzonic_deploy.py restart

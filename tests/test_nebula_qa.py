@@ -335,15 +335,71 @@ def test_gemini_timeout_and_malformed_response_handling(bot_mod):
 
 
 def test_enzonic_deploy_workflow_and_rest_contract():
-    """Verify Enzonic deploy workflow enforces main-only, known_hosts RejectPolicy, Nebula_manager.py, and official REST endpoints."""
+    """Verify Enzonic deploy workflow and qa/enzonic_deploy.py enforce main-only, RejectPolicy, data.name, data.state, and data.accepted."""
+    from unittest.mock import patch
+
     wf = (REPO_ROOT / ".github" / "workflows" / "deploy-enzonic.yml").read_text(encoding="utf-8")
     assert "if: github.ref == 'refs/heads/main'" in wf
     assert "environment: production" in wf
     assert 'confirm_deploy }}" != "DEPLOY"' in wf
     assert 'files_to_deploy = ["Nebula_manager.py", "requirements.txt"]' in wf
     assert "paramiko.RejectPolicy()" in wf
-    assert "https://reseller.enzonic.com/api/v1/servers/{server_id}/power" in wf
-    assert "https://reseller.enzonic.com/api/v1/servers/{server_id}/resources" in wf
-    assert '{"signal": "restart"}' in wf
+    assert "python qa/enzonic_deploy.py verify" in wf
+    assert "python qa/enzonic_deploy.py restart" in wf
     assert "@enzonic/cloud-api" not in wf
     assert "ssh-keyscan" not in wf
+    assert "current_state" not in wf
+
+    sys.path.insert(0, str(REPO_ROOT / "qa"))
+    import enzonic_deploy
+
+    # 1. Valid server identity & state
+    with patch.object(
+        enzonic_deploy,
+        "_api_request",
+        side_effect=[
+            {"data": {"id": "srv_1", "name": "Nebula Manager"}},
+            {"data": {"state": "running"}},
+        ],
+    ):
+        name, state = enzonic_deploy.verify_server_identity("secret_k", "srv_1")
+        assert name == "Nebula Manager"
+        assert state == "running"
+
+    # 2. Wrong server identity or missing data.name rejected
+    with patch.object(enzonic_deploy, "_api_request", return_value={"data": {"name": "Other Bot"}}):
+        with pytest.raises(RuntimeError, match="does not match Nebula Manager"):
+            enzonic_deploy.verify_server_identity("secret_k", "srv_1")
+
+    with patch.object(enzonic_deploy, "_api_request", return_value={"data": {}}):
+        with pytest.raises(RuntimeError, match="missing or empty"):
+            enzonic_deploy.verify_server_identity("secret_k", "srv_1")
+
+    # 3. Restart requires data.accepted == True and polls data.state until running
+    with patch.object(
+        enzonic_deploy,
+        "_api_request",
+        side_effect=[
+            {"data": {"accepted": True}},
+            {"data": {"state": "starting"}},
+            {"data": {"state": "running"}},
+        ],
+    ):
+        assert enzonic_deploy.restart_and_wait("secret_k", "srv_1", max_polls=3, poll_interval=0) == "running"
+
+    # 4. Unaccepted power response rejected
+    with patch.object(enzonic_deploy, "_api_request", return_value={"data": {"accepted": False}}):
+        with pytest.raises(RuntimeError, match="data.accepted = true"):
+            enzonic_deploy.restart_and_wait("secret_k", "srv_1", max_polls=2, poll_interval=0)
+
+    # 5. Timeout if never running
+    with patch.object(
+        enzonic_deploy,
+        "_api_request",
+        side_effect=[{"data": {"accepted": True}}, {"data": {"state": "starting"}}, {"data": {"state": "starting"}}],
+    ):
+        with pytest.raises(RuntimeError, match="did not reach 'running'"):
+            enzonic_deploy.restart_and_wait("secret_k", "srv_1", max_polls=2, poll_interval=0)
+
+    # 6. Secret redaction on API error
+    assert "my_secret_key" not in enzonic_deploy._sanitize("failed with my_secret_key", "my_secret_key")
