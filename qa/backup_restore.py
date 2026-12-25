@@ -345,8 +345,14 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         if cmd == "remote-backup":
             bdir = backup_enzonic_remote(api_key, server_id, persist_remote=True)
-            verify_backup(bdir)
-            print(f"REMOTE_BACKUP_OK: {bdir}")
+            manifest = verify_backup(bdir)
+            tag = str(manifest.get("backup_tag") or "").strip()
+            gh_out = os.getenv("GITHUB_OUTPUT")
+            if gh_out and tag:
+                with open(gh_out, "a", encoding="utf-8") as f:
+                    f.write(f"backup_tag={tag}\n")
+                    f.write("backup_ready=true\n")
+            print(f"REMOTE_BACKUP_OK: {bdir} (tag={tag})")
             return 0
         tag = args[1] if len(args) > 1 else "latest"
         restored = rollback_enzonic_remote(api_key, server_id, backup_tag=tag, restart=True)

@@ -612,3 +612,164 @@ def test_enzonic_http_upload_restart_and_backup_nonprod_server(tmp_path, monkeyp
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_rollback_safety_guards_and_failure_modes(tmp_path, monkeypatch):
+    """Test backup failure, partial upload failure, restart failure, and exact-tag rollback (simulated HTTP)."""
+    import http.server
+    import json
+    import sqlite3
+    import threading
+    import urllib.parse
+
+    sys.path.insert(0, str(REPO_ROOT / "qa"))
+    import backup_restore
+    import enzonic_deploy
+
+    wf_text = (REPO_ROOT / ".github" / "workflows" / "deploy-enzonic.yml").read_text(encoding="utf-8")
+    assert "id: backup" in wf_text
+    assert "steps.backup.outcome == 'success'" in wf_text
+    assert "steps.backup.outputs.backup_ready == 'true'" in wf_text
+    assert "steps.backup.outputs.backup_tag != ''" in wf_text
+    assert 'remote-rollback "${{ steps.backup.outputs.backup_tag }}"' in wf_text
+    assert "if: failure()\n" not in wf_text
+
+    srv_id = "7fd8fbe4"
+    db_file = tmp_path / "mod.sqlite3"
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("CREATE TABLE t (x INT)")
+    conn.execute("INSERT INTO t VALUES (1)")
+    conn.commit()
+    conn.close()
+
+    # Seed an older backup tag to prove exact-tag rollback does NOT fall back to an older backup
+    container_files: dict[str, bytes] = {
+        "/Nebula_manager.py": b"# current-live-v2\n",
+        "/requirements.txt": b"discord.py>=2.3.2\n",
+        "/moderation.sqlite3": db_file.read_bytes(),
+        "/.env": b"DISCORD_TOKEN=keep\n",
+        "/.nebula_backups/predeploy-older/Nebula_manager.py": b"# ancient-v0\n",
+        "/.nebula_backups/latest.json": json.dumps({"backup_tag": "predeploy-older", "remote_dir": "/.nebula_backups/predeploy-older"}).encode("utf-8"),
+    }
+    faults = {"fail_db_download": False, "fail_second_upload": False, "fail_power": False}
+
+    class FaultyEnzonicHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def _send_json(self, code: int, payload: dict):
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            if parsed.path == "/dl":
+                fpath = (qs.get("file") or [""])[0]
+                if faults["fail_db_download"] and fpath == "/moderation.sqlite3":
+                    self.send_response(500)
+                    self.end_headers()
+                    return
+                raw = container_files[fpath]
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            if parsed.path == f"/api/client/servers/{srv_id}":
+                self._send_json(200, {"object": "server", "attributes": {"identifier": srv_id, "name": "Nebula manager"}})
+            elif parsed.path == f"/api/client/servers/{srv_id}/resources":
+                self._send_json(200, {"object": "stats", "attributes": {"current_state": "running"}})
+            elif parsed.path == f"/api/client/servers/{srv_id}/files/list":
+                req_dir = (qs.get("directory") or ["/"])[0].rstrip("/") + "/"
+                data = [
+                    {"attributes": {"name": k[len(req_dir):], "is_file": True, "size": len(v)}}
+                    for k, v in container_files.items()
+                    if k.startswith(req_dir) and "/" not in k[len(req_dir):]
+                ]
+                self._send_json(200, {"object": "list", "data": data})
+            elif parsed.path == f"/api/client/servers/{srv_id}/files/download":
+                q = urllib.parse.urlencode({"file": (qs.get("file") or [""])[0]})
+                self._send_json(200, {"object": "signed_url", "attributes": {"url": f"http://127.0.0.1:{server.server_port}/dl?{q}"}})
+            else:
+                self._send_json(404, {})
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or "0")
+            body = self.rfile.read(length)
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            if parsed.path == f"/api/client/servers/{srv_id}/files/write":
+                fpath = (qs.get("file") or [""])[0]
+                if faults["fail_second_upload"] and fpath == "/requirements.txt":
+                    self._send_json(500, {"error": "simulated partial upload failure"})
+                    return
+                container_files[fpath] = body
+                self.send_response(204)
+                self.end_headers()
+            elif parsed.path == f"/api/client/servers/{srv_id}/power":
+                if faults["fail_power"]:
+                    self._send_json(500, {"error": "simulated restart failure"})
+                    return
+                self.send_response(204)
+                self.end_headers()
+            else:
+                self._send_json(404, {})
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FaultyEnzonicHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        gh_output = tmp_path / "github_output.txt"
+        gh_output.write_text("", encoding="utf-8")
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+        monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+        monkeypatch.setenv("ENZONIC_API_BASE", f"http://127.0.0.1:{server.server_port}/api/client")
+        monkeypatch.setenv("ENZONIC_API_KEY", "hydro_nonprod_key")
+        monkeypatch.setenv("ENZONIC_SERVER_ID", srv_id)
+        monkeypatch.setenv("GITHUB_OUTPUT", str(gh_output))
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "Nebula_manager.py").write_bytes(b"# broken-new-v3\n")
+        (tmp_path / "requirements.txt").write_bytes(b"discord.py>=2.4.0\n")
+
+        # Case 1: Backup failure -> no GITHUB_OUTPUT backup_ready/backup_tag, live files untouched
+        faults["fail_db_download"] = True
+        with pytest.raises(Exception):
+            backup_restore.main(["remote-backup"])
+        assert "backup_ready=true" not in gh_output.read_text(encoding="utf-8")
+        assert container_files["/Nebula_manager.py"] == b"# current-live-v2\n"
+
+        # Case 2: Successful backup -> emits exact backup_tag & backup_ready=true
+        faults["fail_db_download"] = False
+        assert backup_restore.main(["remote-backup"]) == 0
+        out_lines = dict(line.split("=", 1) for line in gh_output.read_text(encoding="utf-8").splitlines() if "=" in line)
+        assert out_lines["backup_ready"] == "true"
+        fresh_tag = out_lines["backup_tag"]
+        assert fresh_tag.startswith("predeploy-")
+
+        # Case 3: Partial upload failure (Nebula_manager.py overwritten, requirements.txt fails) -> rollback restores exact v2
+        faults["fail_second_upload"] = True
+        with pytest.raises(RuntimeError, match="HTTP 500"):
+            enzonic_deploy.main(["upload"])
+        assert container_files["/Nebula_manager.py"] == b"# broken-new-v3\n"
+        faults["fail_second_upload"] = False
+        assert backup_restore.main(["remote-rollback", fresh_tag]) == 0
+        assert container_files["/Nebula_manager.py"] == b"# current-live-v2\n"
+        assert container_files["/requirements.txt"] == b"discord.py>=2.3.2\n"
+
+        # Case 4: Restart failure after upload -> rollback restores exact v2 and preserves DB/.env
+        assert enzonic_deploy.main(["upload"]) == 0
+        faults["fail_power"] = True
+        with pytest.raises(RuntimeError, match="HTTP 500"):
+            enzonic_deploy.main(["restart"])
+        faults["fail_power"] = False
+        assert backup_restore.main(["remote-rollback", fresh_tag]) == 0
+        assert container_files["/Nebula_manager.py"] == b"# current-live-v2\n"
+        assert container_files["/moderation.sqlite3"] == db_file.read_bytes()
+        assert container_files["/.env"] == b"DISCORD_TOKEN=keep\n"
+    finally:
+        server.shutdown()
+        server.server_close()
