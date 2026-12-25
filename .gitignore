@@ -12,6 +12,7 @@
 *.db-wal
 *.db-shm
 *.bak
+.backups/
 dashboard_heartbeat.json
 
 # Python Cache & Test Artifacts

@@ -350,67 +350,492 @@ def test_enzonic_deploy_workflow_and_rest_contract():
     sys.path.insert(0, str(REPO_ROOT / "qa"))
     import enzonic_deploy
 
-    assert enzonic_deploy.ENZONIC_CLIENT_API_BASE == "https://panel.enzonic.com/api/client"
+    assert enzonic_deploy.ENZONIC_API_BASE == "https://reseller.enzonic.com/api/v1"
     assert enzonic_deploy.FILES_TO_DEPLOY == ("Nebula_manager.py", "requirements.txt")
-    srv_id = "7fd8fbe4"
+    srv_id = "srv_7f3kq9m2x8c4v6b1"
 
-    # 1. Discover/verify customer server ID & attributes.current_state
+    # 1. Discover/verify v1 server ID & data.state
     with patch.object(
         enzonic_deploy,
         "_api_request",
         side_effect=[
-            (200, {"data": [{"object": "server", "attributes": {"identifier": srv_id, "name": "Nebula manager"}}]}),
-            (200, {"object": "server", "attributes": {"identifier": srv_id, "name": "Nebula manager"}}),
-            (200, {"object": "stats", "attributes": {"current_state": "running"}}),
+            (200, {"data": [{"id": srv_id, "name": "Nebula manager"}], "next_cursor": None}),
+            (200, {"data": {"id": srv_id, "name": "Nebula manager"}}),
+            (200, {"data": {"state": "running"}}),
         ],
     ):
-        rid, name, state = enzonic_deploy.resolve_and_verify_server("hydro_test_k", "")
+        rid, name, state = enzonic_deploy.resolve_and_verify_server("enz_live_test_k", "")
         assert rid == srv_id
         assert name == "Nebula manager"
         assert state == "running"
 
-    # 2. Wrong server identity or invalid ID rejected
-    with pytest.raises(RuntimeError, match="Invalid Enzonic customer server ID"):
-        enzonic_deploy.resolve_and_verify_server("hydro_test_k", "bad id!")
+    # 2. Invalid server ID format or wrong server identity rejected
+    with pytest.raises(RuntimeError, match="Invalid Enzonic v1 server ID"):
+        enzonic_deploy.resolve_and_verify_server("enz_live_test_k", "7fd8fbe4")
 
-    with patch.object(enzonic_deploy, "_api_request", return_value=(200, {"attributes": {"name": "Other Bot"}})):
+    with patch.object(enzonic_deploy, "_api_request", return_value=(200, {"data": {"id": srv_id, "name": "Other Bot"}})):
         with pytest.raises(RuntimeError, match="does not match Nebula Manager"):
-            enzonic_deploy.resolve_and_verify_server("hydro_test_k", srv_id)
+            enzonic_deploy.resolve_and_verify_server("enz_live_test_k", srv_id)
 
-    # 3. Upload ONLY Nebula_manager.py & requirements.txt and verify remote sizes
+    # 3. Upload ONLY Nebula_manager.py & requirements.txt via PUT /files/contents and verify GET /files
     nb_size = (REPO_ROOT / "Nebula_manager.py").stat().st_size
     req_size = (REPO_ROOT / "requirements.txt").stat().st_size
     with patch.object(
         enzonic_deploy,
         "_api_request",
         side_effect=[
-            (204, {}),
-            (204, {}),
+            (200, {"data": {"file": "/Nebula_manager.py"}}),
+            (200, {"data": {"file": "/requirements.txt"}}),
             (
                 200,
                 {
-                    "data": [
-                        {"attributes": {"name": "Nebula_manager.py", "is_file": True, "size": nb_size}},
-                        {"attributes": {"name": "requirements.txt", "is_file": True, "size": req_size}},
-                    ]
+                    "data": {
+                        "directory": "/",
+                        "entries": [
+                            {"name": "Nebula_manager.py", "path": "/Nebula_manager.py", "directory": False, "size": nb_size},
+                            {"name": "requirements.txt", "path": "/requirements.txt", "directory": False, "size": req_size},
+                        ],
+                    }
                 },
             ),
         ],
     ):
-        verified = enzonic_deploy.upload_release_files("hydro_test_k", srv_id)
+        verified = enzonic_deploy.upload_release_files("enz_live_test_k", srv_id)
         assert verified == {"Nebula_manager.py": nb_size, "requirements.txt": req_size}
 
-    # 4. Restart sends {"signal": "restart"} and polls attributes.current_state until running
+    # 4. Restart sends {"signal": "restart"}, requires data.accepted=true, and polls data.state until running
     with patch.object(
         enzonic_deploy,
         "_api_request",
         side_effect=[
-            (204, {}),
-            (200, {"attributes": {"current_state": "starting"}}),
-            (200, {"attributes": {"current_state": "running"}}),
+            (200, {"data": {"accepted": True}}),
+            (200, {"data": {"state": "starting"}}),
+            (200, {"data": {"state": "running"}}),
         ],
     ):
-        assert enzonic_deploy.restart_and_wait("hydro_test_k", srv_id, max_polls=3, poll_interval=0) == "running"
+        assert enzonic_deploy.restart_and_wait("enz_live_test_k", srv_id, max_polls=3, poll_interval=0) == "running"
 
-    # 5. Secret redaction
+    # 5. Secret redaction for both enz_live_ and hydro_ tokens
+    assert "enz_live_secret_123" not in enzonic_deploy._sanitize("failed with enz_live_secret_123", "enz_live_secret_123")
     assert "hydro_secret_123" not in enzonic_deploy._sanitize("failed with hydro_secret_123", "hydro_secret_123")
+
+
+def test_backup_and_restore_end_to_end(tmp_path):
+    """Automate atomic backup + SHA-256/integrity verification + verified restore on isolated temp files."""
+    import sqlite3
+
+    sys.path.insert(0, str(REPO_ROOT / "qa"))
+    import backup_restore
+
+    src_dir = tmp_path / "live"
+    src_dir.mkdir()
+    bot_bytes = (REPO_ROOT / "Nebula_manager.py").read_bytes()[:4096]
+    (src_dir / "Nebula_manager.py").write_bytes(bot_bytes)
+
+    db_path = src_dir / "moderation.sqlite3"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE warnings (id INTEGER PRIMARY KEY, user_id TEXT, reason TEXT)")
+    conn.execute("INSERT INTO warnings (user_id, reason) VALUES ('12345', 'test_backup')")
+    conn.commit()
+    conn.close()
+
+    backup_dir = backup_restore.create_local_backup(source_dir=src_dir, backup_root=tmp_path / ".backups")
+    manifest = backup_restore.verify_backup(backup_dir)
+    assert manifest["files"]["moderation.sqlite3"]["sqlite_integrity"] == "ok"
+
+    # Simulate broken update & corrupted DB in an isolated target directory
+    target_dir = tmp_path / "restored"
+    target_dir.mkdir()
+    (target_dir / "Nebula_manager.py").write_bytes(b"broken")
+    (target_dir / "moderation.sqlite3").write_bytes(b"corrupted")
+
+    restored = backup_restore.restore_local_backup(
+        backup_dir, target_dir, restore_bot=True, restore_db=True
+    )
+    assert restored == ["Nebula_manager.py", "moderation.sqlite3"]
+    assert (target_dir / "Nebula_manager.py").read_bytes() == bot_bytes
+
+    rconn = sqlite3.connect(str(target_dir / "moderation.sqlite3"))
+    try:
+        assert rconn.execute("PRAGMA integrity_check;").fetchone()[0] == "ok"
+        assert rconn.execute("SELECT user_id, reason FROM warnings").fetchone() == ("12345", "test_backup")
+    finally:
+        rconn.close()
+
+
+def test_enzonic_http_upload_restart_and_backup_nonprod_server(tmp_path, monkeypatch):
+    """Exercise real urllib HTTP transport against a simulated Enzonic v1 API test server."""
+    import http.server
+    import json
+    import re
+    import shutil
+    import sqlite3
+    import threading
+    import urllib.parse
+
+    sys.path.insert(0, str(REPO_ROOT / "qa"))
+    import backup_restore
+    import enzonic_deploy
+
+    srv_id = "srv_7f3kq9m2x8c4v6b1"
+    db_file = tmp_path / "remote_moderation.sqlite3"
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT)")
+    conn.execute("INSERT INTO meta VALUES ('env', 'nonprod')")
+    conn.commit()
+    conn.close()
+
+    container_files: dict[str, bytes] = {
+        "/Nebula_manager.py": b"# previous bot\n",
+        "/requirements.txt": b"discord.py>=2.3.2\n",
+        "/moderation.sqlite3": db_file.read_bytes(),
+        "/.env": b"DISCORD_TOKEN=do_not_overwrite\n",
+    }
+    container_dirs: set[str] = {"/"}
+    state = {
+        "files_written": [],
+        "dirs_created": [],
+        "power_signals": [],
+        "resource_polls": 0,
+        "user_agents": [],
+    }
+
+    class NonProdEnzonicV1Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def _send_json(self, code: int, payload: dict):
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            state["user_agents"].append(self.headers.get("User-Agent"))
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            if parsed.path == "/dl":
+                fpath = (qs.get("file") or [""])[0]
+                raw = container_files[fpath]
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            if self.headers.get("Authorization") != "Bearer enz_live_nonprod_key":
+                self._send_json(401, {"error": {"code": "unauthorized"}})
+                return
+            if parsed.path == f"/api/v1/servers/{srv_id}":
+                self._send_json(200, {"data": {"id": srv_id, "name": "Nebula manager"}})
+            elif parsed.path == f"/api/v1/servers/{srv_id}/resources":
+                state["resource_polls"] += 1
+                cur = "starting" if state["resource_polls"] == 2 else "running"
+                self._send_json(200, {"data": {"state": cur}})
+            elif parsed.path == f"/api/v1/servers/{srv_id}/files":
+                req_dir = (qs.get("directory") or ["/"])[0].rstrip("/") + "/"
+                entries = []
+                for k, v in container_files.items():
+                    if k.startswith(req_dir) and "/" not in k[len(req_dir):]:
+                        entries.append({"name": k[len(req_dir):], "path": k, "directory": False, "size": len(v)})
+                for d in sorted(container_dirs):
+                    if d != "/" and d.startswith(req_dir) and "/" not in d[len(req_dir):]:
+                        entries.append({"name": d[len(req_dir):], "path": d, "directory": True, "size": 0})
+                self._send_json(200, {"data": {"directory": req_dir.rstrip("/") or "/", "entries": entries}})
+            else:
+                self._send_json(404, {"error": "not found"})
+
+        def do_PUT(self):
+            state["user_agents"].append(self.headers.get("User-Agent"))
+            if self.headers.get("Authorization") != "Bearer enz_live_nonprod_key":
+                self._send_json(401, {"error": {"code": "unauthorized"}})
+                return
+            length = int(self.headers.get("Content-Length") or "0")
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == f"/api/v1/servers/{srv_id}/files/contents":
+                fpath = payload["file"]
+                state["files_written"].append(fpath)
+                container_files[fpath] = payload["content"].encode("utf-8")
+                self._send_json(200, {"data": {"file": fpath}})
+            else:
+                self._send_json(404, {})
+
+        def do_POST(self):
+            state["user_agents"].append(self.headers.get("User-Agent"))
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            length = int(self.headers.get("Content-Length") or "0")
+            body = self.rfile.read(length)
+            if parsed.path == "/ul":
+                req_dir = (qs.get("directory") or ["/"])[0].rstrip("/")
+                m = re.search(rb'filename="([^"]+)"\r\n[^\r\n]*\r\n\r\n(.*?)\r\n----', body, re.S)
+                assert m is not None
+                fname = m.group(1).decode("utf-8")
+                fpath = f"{req_dir}/{fname}" if req_dir else f"/{fname}"
+                state["files_written"].append(fpath)
+                container_files[fpath] = m.group(2)
+                self._send_json(200, {"uploaded": fpath})
+                return
+            if self.headers.get("Authorization") != "Bearer enz_live_nonprod_key":
+                self._send_json(401, {"error": {"code": "unauthorized"}})
+                return
+            payload = json.loads(body.decode("utf-8")) if body else {}
+            if parsed.path == f"/api/v1/servers/{srv_id}/files/directories":
+                root = payload.get("root", "/").rstrip("/")
+                new_dir = f"{root}/{payload['name']}" if root else f"/{payload['name']}"
+                container_dirs.add(new_dir)
+                state["dirs_created"].append(new_dir)
+                self._send_json(200, {"data": {"path": new_dir}})
+            elif parsed.path == f"/api/v1/servers/{srv_id}/files/download-url":
+                q = urllib.parse.urlencode({"file": payload["file"]})
+                self._send_json(200, {"data": {"url": f"http://127.0.0.1:{server.server_port}/dl?{q}", "method": "GET", "expires_at": "2026-12-25T12:00:00Z"}})
+            elif parsed.path == f"/api/v1/servers/{srv_id}/files/upload-url":
+                q = urllib.parse.urlencode({"directory": payload.get("directory", "/")})
+                self._send_json(200, {"data": {"url": f"http://127.0.0.1:{server.server_port}/ul?{q}", "method": "POST", "expires_at": "2026-12-25T12:00:00Z"}})
+            elif parsed.path == f"/api/v1/servers/{srv_id}/power":
+                state["power_signals"].append(payload)
+                self._send_json(200, {"data": {"accepted": True}})
+            else:
+                self._send_json(404, {"error": "not found"})
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), NonProdEnzonicV1Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+        monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+        monkeypatch.setenv("ENZONIC_API_BASE", f"http://127.0.0.1:{server.server_port}/api/v1")
+        monkeypatch.setenv("ENZONIC_API_KEY", "enz_live_nonprod_key")
+        monkeypatch.setenv("ENZONIC_SERVER_ID", srv_id)
+        monkeypatch.chdir(REPO_ROOT)
+
+        # 1. Run 1 (simulated): Explicitly create /.nebula_backups/<tag> and persist durable backup
+        runner1_dir = tmp_path / "runner1"
+        bdir = backup_restore.backup_enzonic_remote(
+            "enz_live_nonprod_key", srv_id, backup_root=runner1_dir / ".backups", persist_remote=True
+        )
+        backup_restore.verify_backup(bdir)
+        shutil.rmtree(runner1_dir)
+        assert "/.nebula_backups" in state["dirs_created"]
+        assert any(d.startswith("/.nebula_backups/predeploy-") for d in state["dirs_created"])
+        assert any(p.startswith("/.nebula_backups/") for p in state["files_written"])
+        state["files_written"].clear()
+
+        # 2. Verify, Upload, Restart via simulated v1 HTTP
+        assert enzonic_deploy.main(["verify"]) == 0
+        assert enzonic_deploy.main(["upload"]) == 0
+        assert state["files_written"] == ["/Nebula_manager.py", "/requirements.txt"]
+        assert container_files["/Nebula_manager.py"] == (REPO_ROOT / "Nebula_manager.py").read_bytes()
+        assert container_files["/requirements.txt"] == (REPO_ROOT / "requirements.txt").read_bytes()
+        assert container_files["/moderation.sqlite3"] == db_file.read_bytes()
+        assert container_files["/.env"] == b"DISCORD_TOKEN=do_not_overwrite\n"
+
+        # 3. Restart & post-startup health polling
+        assert enzonic_deploy.restart_and_wait("enz_live_nonprod_key", srv_id, max_polls=3, poll_interval=0) == "running"
+        assert state["power_signals"] == [{"signal": "restart"}]
+        assert all(ua == "NebulaManager-Deploy/1.0" for ua in state["user_agents"])
+
+        # 4. Run 2 (simulated separate workflow run): Cross-run rollback from /.nebula_backups/latest.json
+        state["files_written"].clear()
+        state["power_signals"].clear()
+        restored = backup_restore.rollback_enzonic_remote("enz_live_nonprod_key", srv_id, backup_tag="latest", restart=True)
+        assert restored == {"Nebula_manager.py": len(b"# previous bot\n"), "requirements.txt": len(b"discord.py>=2.3.2\n")}
+        assert state["files_written"] == ["/Nebula_manager.py", "/requirements.txt"]
+        assert container_files["/Nebula_manager.py"] == b"# previous bot\n"
+        assert container_files["/requirements.txt"] == b"discord.py>=2.3.2\n"
+        assert container_files["/moderation.sqlite3"] == db_file.read_bytes()
+        assert container_files["/.env"] == b"DISCORD_TOKEN=do_not_overwrite\n"
+        assert state["power_signals"] == [{"signal": "restart"}]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_rollback_safety_guards_and_failure_modes(tmp_path, monkeypatch):
+    """Test backup failure, partial upload failure, restart failure, and exact-tag rollback (simulated v1 HTTP)."""
+    import http.server
+    import json
+    import re
+    import sqlite3
+    import threading
+    import urllib.parse
+
+    sys.path.insert(0, str(REPO_ROOT / "qa"))
+    import backup_restore
+    import enzonic_deploy
+
+    wf_text = (REPO_ROOT / ".github" / "workflows" / "deploy-enzonic.yml").read_text(encoding="utf-8")
+    assert "id: backup" in wf_text
+    assert "steps.backup.outcome == 'success'" in wf_text
+    assert "steps.backup.outputs.backup_ready == 'true'" in wf_text
+    assert "steps.backup.outputs.backup_tag != ''" in wf_text
+    assert 'remote-rollback "${{ steps.backup.outputs.backup_tag }}"' in wf_text
+    assert "if: failure()\n" not in wf_text
+
+    srv_id = "srv_7f3kq9m2x8c4v6b1"
+    db_file = tmp_path / "mod.sqlite3"
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("CREATE TABLE t (x INT)")
+    conn.execute("INSERT INTO t VALUES (1)")
+    conn.commit()
+    conn.close()
+
+    container_files: dict[str, bytes] = {
+        "/Nebula_manager.py": b"# current-live-v2\n",
+        "/requirements.txt": b"discord.py>=2.3.2\n",
+        "/moderation.sqlite3": db_file.read_bytes(),
+        "/.env": b"DISCORD_TOKEN=keep\n",
+        "/.nebula_backups/predeploy-older/Nebula_manager.py": b"# ancient-v0\n",
+        "/.nebula_backups/latest.json": json.dumps({"backup_tag": "predeploy-older", "remote_dir": "/.nebula_backups/predeploy-older"}).encode("utf-8"),
+    }
+    container_dirs: set[str] = {"/"}
+    faults = {"fail_db_download": False, "fail_second_upload": False, "fail_power": False}
+
+    class FaultyEnzonicV1Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def _send_json(self, code: int, payload: dict):
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            if parsed.path == "/dl":
+                fpath = (qs.get("file") or [""])[0]
+                if faults["fail_db_download"] and fpath == "/moderation.sqlite3":
+                    self.send_response(500)
+                    self.end_headers()
+                    return
+                raw = container_files[fpath]
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            if parsed.path == f"/api/v1/servers/{srv_id}":
+                self._send_json(200, {"data": {"id": srv_id, "name": "Nebula manager"}})
+            elif parsed.path == f"/api/v1/servers/{srv_id}/resources":
+                self._send_json(200, {"data": {"state": "running"}})
+            elif parsed.path == f"/api/v1/servers/{srv_id}/files":
+                req_dir = (qs.get("directory") or ["/"])[0].rstrip("/") + "/"
+                entries = [
+                    {"name": k[len(req_dir):], "path": k, "directory": False, "size": len(v)}
+                    for k, v in container_files.items()
+                    if k.startswith(req_dir) and "/" not in k[len(req_dir):]
+                ]
+                for d in sorted(container_dirs):
+                    if d != "/" and d.startswith(req_dir) and "/" not in d[len(req_dir):]:
+                        entries.append({"name": d[len(req_dir):], "path": d, "directory": True, "size": 0})
+                self._send_json(200, {"data": {"directory": req_dir.rstrip("/") or "/", "entries": entries}})
+            else:
+                self._send_json(404, {})
+
+        def do_PUT(self):
+            length = int(self.headers.get("Content-Length") or "0")
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == f"/api/v1/servers/{srv_id}/files/contents":
+                fpath = payload["file"]
+                if faults["fail_second_upload"] and fpath == "/requirements.txt":
+                    self._send_json(500, {"error": "simulated partial upload failure"})
+                    return
+                container_files[fpath] = payload["content"].encode("utf-8")
+                self._send_json(200, {"data": {"file": fpath}})
+            else:
+                self._send_json(404, {})
+
+        def do_POST(self):
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            length = int(self.headers.get("Content-Length") or "0")
+            body = self.rfile.read(length)
+            if parsed.path == "/ul":
+                req_dir = (qs.get("directory") or ["/"])[0].rstrip("/")
+                m = re.search(rb'filename="([^"]+)"\r\n[^\r\n]*\r\n\r\n(.*?)\r\n----', body, re.S)
+                assert m is not None
+                fname = m.group(1).decode("utf-8")
+                fpath = f"{req_dir}/{fname}" if req_dir else f"/{fname}"
+                container_files[fpath] = m.group(2)
+                self._send_json(200, {"uploaded": fpath})
+                return
+            payload = json.loads(body.decode("utf-8")) if body else {}
+            if parsed.path == f"/api/v1/servers/{srv_id}/files/directories":
+                root = payload.get("root", "/").rstrip("/")
+                new_dir = f"{root}/{payload['name']}" if root else f"/{payload['name']}"
+                container_dirs.add(new_dir)
+                self._send_json(200, {"data": {"path": new_dir}})
+            elif parsed.path == f"/api/v1/servers/{srv_id}/files/download-url":
+                q = urllib.parse.urlencode({"file": payload["file"]})
+                self._send_json(200, {"data": {"url": f"http://127.0.0.1:{server.server_port}/dl?{q}", "method": "GET", "expires_at": "2026-12-25T12:00:00Z"}})
+            elif parsed.path == f"/api/v1/servers/{srv_id}/files/upload-url":
+                q = urllib.parse.urlencode({"directory": payload.get("directory", "/")})
+                self._send_json(200, {"data": {"url": f"http://127.0.0.1:{server.server_port}/ul?{q}", "method": "POST", "expires_at": "2026-12-25T12:00:00Z"}})
+            elif parsed.path == f"/api/v1/servers/{srv_id}/power":
+                if faults["fail_power"]:
+                    self._send_json(500, {"error": "simulated restart failure"})
+                    return
+                self._send_json(200, {"data": {"accepted": True}})
+            else:
+                self._send_json(404, {})
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FaultyEnzonicV1Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        gh_output = tmp_path / "github_output.txt"
+        gh_output.write_text("", encoding="utf-8")
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+        monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+        monkeypatch.setenv("ENZONIC_API_BASE", f"http://127.0.0.1:{server.server_port}/api/v1")
+        monkeypatch.setenv("ENZONIC_API_KEY", "enz_live_nonprod_key")
+        monkeypatch.setenv("ENZONIC_SERVER_ID", srv_id)
+        monkeypatch.setenv("GITHUB_OUTPUT", str(gh_output))
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "Nebula_manager.py").write_bytes(b"# broken-new-v3\n")
+        (tmp_path / "requirements.txt").write_bytes(b"discord.py>=2.4.0\n")
+
+        # Case 1: Backup failure -> no GITHUB_OUTPUT backup_ready/backup_tag, live files untouched
+        faults["fail_db_download"] = True
+        with pytest.raises(Exception):
+            backup_restore.main(["remote-backup"])
+        assert "backup_ready=true" not in gh_output.read_text(encoding="utf-8")
+        assert container_files["/Nebula_manager.py"] == b"# current-live-v2\n"
+
+        # Case 2: Successful backup -> emits exact backup_tag & backup_ready=true
+        faults["fail_db_download"] = False
+        assert backup_restore.main(["remote-backup"]) == 0
+        out_lines = dict(line.split("=", 1) for line in gh_output.read_text(encoding="utf-8").splitlines() if "=" in line)
+        assert out_lines["backup_ready"] == "true"
+        fresh_tag = out_lines["backup_tag"]
+        assert fresh_tag.startswith("predeploy-")
+
+        # Case 3: Partial upload failure -> rollback restores exact v2
+        faults["fail_second_upload"] = True
+        with pytest.raises(RuntimeError, match="HTTP 500"):
+            enzonic_deploy.main(["upload"])
+        assert container_files["/Nebula_manager.py"] == b"# broken-new-v3\n"
+        faults["fail_second_upload"] = False
+        assert backup_restore.main(["remote-rollback", fresh_tag]) == 0
+        assert container_files["/Nebula_manager.py"] == b"# current-live-v2\n"
+        assert container_files["/requirements.txt"] == b"discord.py>=2.3.2\n"
+
+        # Case 4: Restart failure after upload -> rollback restores exact v2 and preserves DB/.env
+        assert enzonic_deploy.main(["upload"]) == 0
+        faults["fail_power"] = True
+        with pytest.raises(RuntimeError, match="HTTP 500"):
+            enzonic_deploy.main(["restart"])
+        faults["fail_power"] = False
+        assert backup_restore.main(["remote-rollback", fresh_tag]) == 0
+        assert container_files["/Nebula_manager.py"] == b"# current-live-v2\n"
+        assert container_files["/moderation.sqlite3"] == db_file.read_bytes()
+        assert container_files["/.env"] == b"DISCORD_TOKEN=keep\n"
+    finally:
+        server.shutdown()
+        server.server_close()
