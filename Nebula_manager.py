@@ -10845,6 +10845,7 @@ async def _prewarm_gemini_models() -> None:
   if not api_key:
     return
   using_gemini = bool(gemini_key) or api_key.startswith("AIza")
+  provider_label = "Gemini" if using_gemini else "OpenAI"
   base_url = _normalize_ai_base_url(os.getenv("OPENAI_BASE_URL") or "", using_gemini)
   if not (using_gemini and "generativelanguage.googleapis.com" in (base_url or "")):
     return
@@ -11589,6 +11590,7 @@ async def _run_ai_completion(
   )
 
   using_gemini = bool(gemini_key) or api_key.startswith("AIza")
+  provider_label = "Gemini" if using_gemini else "OpenAI"
   base_url = _normalize_ai_base_url(os.getenv("OPENAI_BASE_URL") or "", using_gemini)
   client, client_key = _get_ai_client(api_key, base_url)
 
@@ -11671,6 +11673,8 @@ async def _run_ai_completion(
     request_kwargs = dict(base_request_kwargs)
     request_kwargs["model"] = model_name
     retried_without_tools = False
+    retried_completion_tokens = False
+    retried_without_temperature = False
 
     attempt = 1
     while attempt <= AI_TRANSIENT_MAX_ATTEMPTS:
@@ -11688,10 +11692,11 @@ async def _run_ai_completion(
         safe_details = _format_ai_structured_error(exc)
 
         if status_code == 400 or isinstance(exc, BadRequestError):
+          lowered_bad = safe_details.casefold()
           if (
             not retried_without_tools
             and "tools" in request_kwargs
-            and any(tok in safe_details.casefold() for tok in ("tool", "function_declaration", "function calling"))
+            and any(tok in lowered_bad for tok in ("tool", "function_declaration", "function calling"))
           ):
             retried_without_tools = True
             print(
@@ -11701,21 +11706,45 @@ async def _run_ai_completion(
             request_kwargs.pop("tools", None)
             request_kwargs.pop("tool_choice", None)
             continue
-          lowered_bad = safe_details.casefold()
+          if (
+            not retried_completion_tokens
+            and "max_tokens" in request_kwargs
+            and "max_tokens" in lowered_bad
+            and "max_completion_tokens" in lowered_bad
+          ):
+            retried_completion_tokens = True
+            print(
+              f"[AI PARAM ADJUST] status=400 model={model_name} endpoint={base_url or 'https://api.openai.com/v1/'} "
+              f"switching_max_completion_tokens=True response={safe_details}"
+            )
+            request_kwargs["max_completion_tokens"] = request_kwargs.pop("max_tokens")
+            continue
+          if (
+            not retried_without_temperature
+            and "temperature" in request_kwargs
+            and "temperature" in lowered_bad
+          ):
+            retried_without_temperature = True
+            print(
+              f"[AI PARAM ADJUST] status=400 model={model_name} endpoint={base_url or 'https://api.openai.com/v1/'} "
+              f"dropping_temperature=True response={safe_details}"
+            )
+            request_kwargs.pop("temperature", None)
+            continue
           if "user location is not supported" in lowered_bad or "failed_precondition" in lowered_bad:
             print(
               f"[AI GEO RESTRICTION] status=400 model={model_name} endpoint={base_url or 'https://api.openai.com/v1/'} "
               f"response={safe_details}"
             )
             raise AIUserFacingError(
-              "⚠️ Gemini AI is unavailable from the bot's current hosting region (HTTP 400: User location is not supported by Google Gemini)."
+              f"⚠️ {provider_label} AI is unavailable from the bot's current hosting region (HTTP 400: User location is not supported)."
             )
           print(
             f"[AI BAD REQUEST] status=400 model={model_name} endpoint={base_url or 'https://api.openai.com/v1/'} "
             f"tools_included={'tools' in request_kwargs} response={safe_details}"
           )
           raise AIUserFacingError(
-            "⚠️ The Gemini AI request was rejected as invalid (HTTP 400). Check the bot terminal for the exact rejected parameter."
+            f"⚠️ The {provider_label} AI request was rejected as invalid (HTTP 400). Check the bot terminal for the exact rejected parameter."
           )
 
         if status_code == 401 or isinstance(exc, AuthenticationError):
@@ -11727,7 +11756,7 @@ async def _run_ai_completion(
         if status_code == 403 or isinstance(exc, PermissionDeniedError):
           print(f"[AI PERMISSION ERROR] status=403 model={model_name} response={safe_details}")
           raise AIUserFacingError(
-            f"⚠️ Access to Gemini model `{model_name}` was denied (HTTP 403). Check API key permissions or project access."
+            f"⚠️ Access to {provider_label} model `{model_name}` was denied (HTTP 403). Check API key permissions or project access."
           )
 
         if status_code == 404 or isinstance(exc, NotFoundError):
@@ -11742,8 +11771,8 @@ async def _run_ai_completion(
             print(f"[AI FALLBACK] Switching unavailable model `{model_name}` to `{candidate_models[model_index + 1]}`.")
             break
           raise AIUserFacingError(
-            "⚠️ The configured Gemini/AI model or endpoint could not be found (HTTP 404). "
-            "Check `GEMINI_MODEL` and endpoint settings in your bot environment."
+            f"⚠️ The configured {provider_label}/AI model or endpoint could not be found (HTTP 404). "
+            "Check `GEMINI_MODEL` / `OPENAI_MODEL` and endpoint settings in your bot environment."
           )
 
         is_rate_limit = status_code == 429 or isinstance(exc, RateLimitError)
@@ -11781,8 +11810,8 @@ async def _run_ai_completion(
               f"elapsed={elapsed_ms:.0f}ms response={safe_details}"
             )
             raise AIUserFacingError(
-              "⏳ Gemini free-tier quota is exhausted or set to limit 0 for the configured model(s) (HTTP 429). "
-              "Check your Google AI Studio quota/rate limits or try again later."
+              f"⏳ {provider_label} quota is exhausted or set to limit 0 for the configured model(s) (HTTP 429). "
+              "Check your API quota/rate limits or try again later."
             )
 
         if attempt < AI_TRANSIENT_MAX_ATTEMPTS:
@@ -11845,7 +11874,7 @@ async def _generate_ai_writer_text(
   """Generate structured/polished text through Gemini without exposing chat tools."""
   api_key = (os.getenv("GEMINI_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip()
   if not api_key:
-    raise AIUserFacingError("⚠️ AI is not configured yet. Set the `GEMINI_API_KEY` environment variable.")
+    raise AIUserFacingError("⚠️ AI is not configured yet. Set the `GEMINI_API_KEY` (or `OPENAI_API_KEY`) environment variable.")
   return await _run_ai_completion(
     guild,
     prompt_text,
@@ -12148,8 +12177,13 @@ async def ai_status(ctx: commands.Context):
   server_enabled = ai_server_is_enabled(ctx.guild.id)
   here_enabled = ai_is_enabled(ctx.guild.id, ctx.channel)
   disabled_targets = get_ai_disabled_targets(ctx.guild.id)
-  configured_model = (os.getenv("GEMINI_MODEL") or os.getenv("OPENAI_MODEL") or "").strip() or PREFERRED_GEMINI_MODEL
-  has_api_key = bool((os.getenv("GEMINI_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip())
+  gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
+  openai_key = (os.getenv("OPENAI_API_KEY") or "").strip().strip('"').strip("'")
+  api_key = gemini_key or openai_key
+  using_gemini = bool(gemini_key) or (bool(api_key) and api_key.startswith("AIza"))
+  default_model = PREFERRED_GEMINI_MODEL if using_gemini else DEFAULT_OPENAI_MODEL
+  configured_model = (os.getenv("GEMINI_MODEL") or os.getenv("OPENAI_MODEL") or "").strip() or default_model
+  has_api_key = bool(api_key)
 
   embed = discord.Embed(
     title="🤖 Nebula AI Status",
