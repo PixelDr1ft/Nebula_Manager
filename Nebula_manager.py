@@ -4919,7 +4919,7 @@ async def help(ctx, *, category: Optional[str] = None):
       nl_matches = _select_relevant_ai_commands(category, nl_catalog, limit=8)
       can_use_ai = (
         (ctx.guild is None or ai_is_enabled(ctx.guild.id, ctx.channel))
-        and bool((os.getenv("GEMINI_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip())
+        and bool((os.getenv("GEMINI_API_KEY") or "").strip())
       )
       if nl_matches and can_use_ai:
         if ctx.interaction is not None and not ctx.interaction.response.is_done():
@@ -10505,11 +10505,10 @@ async def write_moderation_log(ctx):
   # send_action_log(). Do not emit a second generic "used $command" message here.
 
 
-# -------------------- OpenAI / Gemini assistant --------------------
+# -------------------- Gemini assistant (via OpenAI-compatible client) --------------------
 
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 PREFERRED_GEMINI_MODEL = "gemini-3.5-flash-lite"
-DEFAULT_OPENAI_MODEL = "gpt-4.1-mini"
 AI_REQUEST_TIMEOUT_SECONDS = 15.0
 AI_TRANSIENT_MAX_ATTEMPTS = 3
 AI_RETRY_BASE_DELAY_SECONDS = 1.0
@@ -10546,6 +10545,7 @@ def _sanitize_ai_error_text(text: str, max_len: int = 2000) -> str:
     if secret:
       cleaned = cleaned.replace(secret, "[REDACTED]")
   cleaned = re.sub(r"AIza[0-9A-Za-z_\-]{10,}", "[REDACTED_GEMINI_KEY]", cleaned)
+  cleaned = re.sub(r"AQ\.[0-9A-Za-z._\-]{10,}", "[REDACTED_GOOGLE_KEY]", cleaned)
   cleaned = re.sub(r"sk-[0-9A-Za-z_\-]{10,}", "[REDACTED_API_KEY]", cleaned)
   cleaned = re.sub(r"(?i)bearer\s+\S+", "Bearer [REDACTED]", cleaned)
   cleaned = re.sub(r"(?i)([?&](?:key|api_key|token)=)[^&\s]+", r"\1[REDACTED]", cleaned)
@@ -10598,11 +10598,11 @@ def _retry_delay_for_attempt(exc: Exception, attempt: int) -> float:
   return min(delay, 4.0)
 
 
-def _normalize_ai_base_url(raw_url: str, using_gemini: bool) -> str:
+def _normalize_ai_base_url(raw_url: str, using_gemini: bool = True) -> str:
   cleaned = (raw_url or "").strip()
   if not cleaned:
-    return GEMINI_OPENAI_BASE_URL if using_gemini else ""
-  if using_gemini and "generativelanguage.googleapis.com" in cleaned and "/openai" not in cleaned:
+    return GEMINI_OPENAI_BASE_URL
+  if "generativelanguage.googleapis.com" in cleaned and "/openai" not in cleaned:
     cleaned = cleaned.rstrip("/")
     if not cleaned.endswith("/v1beta"):
       cleaned = f"{cleaned}/v1beta"
@@ -10839,17 +10839,13 @@ async def _resolve_gemini_candidate_models(
 
 
 async def _prewarm_gemini_models() -> None:
-  gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
-  openai_key = (os.getenv("OPENAI_API_KEY") or "").strip().strip('"').strip("'")
-  api_key = gemini_key or openai_key
+  api_key = (os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
   if not api_key:
     return
-  using_gemini = bool(gemini_key) or api_key.startswith("AIza")
-  provider_label = "Gemini" if using_gemini else "OpenAI"
-  base_url = _normalize_ai_base_url(os.getenv("OPENAI_BASE_URL") or "", using_gemini)
-  if not (using_gemini and "generativelanguage.googleapis.com" in (base_url or "")):
+  base_url = _normalize_ai_base_url(os.getenv("GEMINI_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "", True)
+  if "generativelanguage.googleapis.com" not in (base_url or ""):
     return
-  explicit_model = (os.getenv("GEMINI_MODEL") or os.getenv("OPENAI_MODEL") or "").strip()
+  explicit_model = (os.getenv("GEMINI_MODEL") or "").strip()
   if explicit_model.startswith("models/"):
     explicit_model = explicit_model[len("models/"):]
   try:
@@ -11572,11 +11568,9 @@ async def _run_ai_completion(
     if direct_args is not None:
       return await _execute_ai_discord_action(ctx, direct_args)
 
-  gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
-  openai_key = (os.getenv("OPENAI_API_KEY") or "").strip().strip('"').strip("'")
-  api_key = gemini_key or openai_key
+  api_key = (os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
   if not api_key:
-    return "AI is not configured yet. Set the `GEMINI_API_KEY` (or `OPENAI_API_KEY`) environment variable."
+    return "AI is not configured yet. Set the `GEMINI_API_KEY` environment variable."
 
   from openai import (
     APIConnectionError,
@@ -11589,23 +11583,18 @@ async def _run_ai_completion(
     RateLimitError,
   )
 
-  using_gemini = bool(gemini_key) or api_key.startswith("AIza")
-  provider_label = "Gemini" if using_gemini else "OpenAI"
-  base_url = _normalize_ai_base_url(os.getenv("OPENAI_BASE_URL") or "", using_gemini)
+  using_gemini = True
+  provider_label = "Gemini"
+  base_url = _normalize_ai_base_url(os.getenv("GEMINI_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "", True)
   client, client_key = _get_ai_client(api_key, base_url)
 
-  explicit_model = (os.getenv("GEMINI_MODEL") or os.getenv("OPENAI_MODEL") or "").strip()
-  if explicit_model and using_gemini and explicit_model.startswith("models/"):
+  explicit_model = (os.getenv("GEMINI_MODEL") or "").strip()
+  if explicit_model and explicit_model.startswith("models/"):
     explicit_model = explicit_model[len("models/"):]
 
-  if using_gemini and "generativelanguage.googleapis.com" in (base_url or ""):
-    candidate_models = await _resolve_gemini_candidate_models(
-      client, client_key, base_url, explicit_model=explicit_model
-    )
-  elif explicit_model:
-    candidate_models = [explicit_model]
-  else:
-    candidate_models = [DEFAULT_OPENAI_MODEL]
+  candidate_models = await _resolve_gemini_candidate_models(
+    client, client_key, base_url, explicit_model=explicit_model
+  )
 
   active_prefix = _get_active_prefix(guild.id if guild else None)
   effective_author = author if author is not None else (getattr(ctx, "author", None) if ctx is not None else None)
@@ -11750,7 +11739,7 @@ async def _run_ai_completion(
         if status_code == 401 or isinstance(exc, AuthenticationError):
           print(f"[AI AUTH ERROR] status=401 model={model_name} response={safe_details}")
           raise AIUserFacingError(
-            "⚠️ AI API key was rejected as invalid (HTTP 401). Check `GEMINI_API_KEY` (or `OPENAI_API_KEY`)."
+            "⚠️ Gemini API key was rejected as invalid (HTTP 401). Check `GEMINI_API_KEY`."
           )
 
         if status_code == 403 or isinstance(exc, PermissionDeniedError):
@@ -11872,9 +11861,9 @@ async def _generate_ai_writer_text(
   max_tokens: int = 600,
 ) -> str:
   """Generate structured/polished text through Gemini without exposing chat tools."""
-  api_key = (os.getenv("GEMINI_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip()
+  api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
   if not api_key:
-    raise AIUserFacingError("⚠️ AI is not configured yet. Set the `GEMINI_API_KEY` (or `OPENAI_API_KEY`) environment variable.")
+    raise AIUserFacingError("⚠️ AI is not configured yet. Set the `GEMINI_API_KEY` environment variable.")
   return await _run_ai_completion(
     guild,
     prompt_text,
@@ -11898,7 +11887,7 @@ async def _send_ai_ticket_greeting(
     return
   if not ai_is_enabled(guild.id, channel):
     return
-  if not (os.getenv("GEMINI_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip():
+  if not (os.getenv("GEMINI_API_KEY") or "").strip():
     return
 
   customer_name = re.sub(r"[\r\n`]+", " ", str(getattr(customer, "display_name", None) or getattr(customer, "name", None) or "there")).strip()[:48]
@@ -12177,12 +12166,8 @@ async def ai_status(ctx: commands.Context):
   server_enabled = ai_server_is_enabled(ctx.guild.id)
   here_enabled = ai_is_enabled(ctx.guild.id, ctx.channel)
   disabled_targets = get_ai_disabled_targets(ctx.guild.id)
-  gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
-  openai_key = (os.getenv("OPENAI_API_KEY") or "").strip().strip('"').strip("'")
-  api_key = gemini_key or openai_key
-  using_gemini = bool(gemini_key) or (bool(api_key) and api_key.startswith("AIza"))
-  default_model = PREFERRED_GEMINI_MODEL if using_gemini else DEFAULT_OPENAI_MODEL
-  configured_model = (os.getenv("GEMINI_MODEL") or os.getenv("OPENAI_MODEL") or "").strip() or default_model
+  api_key = (os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
+  configured_model = (os.getenv("GEMINI_MODEL") or "").strip() or PREFERRED_GEMINI_MODEL
   has_api_key = bool(api_key)
 
   embed = discord.Embed(
@@ -12420,7 +12405,7 @@ async def ai_assistant(ctx, *, question: str):
     try:
       await _send_ai_command_reply(
         ctx,
-        "⚠️ AI request failed. Check your Gemini/OpenAI API key, model access, rate limit, and network connection.",
+        "⚠️ AI request failed. Check your Gemini API key, model access, rate limit, and network connection.",
       )
     except discord.HTTPException:
       pass

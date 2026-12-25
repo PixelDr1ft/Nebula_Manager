@@ -45,12 +45,6 @@ jobs:
           mkdir -p qa_reports
           python -m pytest tests -v --junitxml=qa_reports/junit.xml
 
-      - name: Verify live OpenAI API integration (qa only)
-        if: ${{ github.ref == 'refs/heads/qa' }}
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: python qa/verify_openai_live.py
-
       - name: Generate structured QA report
         if: always()
         run: python qa/generate_qa_report.py
