@@ -419,6 +419,18 @@ def test_enzonic_deploy_workflow_and_rest_contract():
     assert "enz_live_secret_123" not in enzonic_deploy._sanitize("failed with enz_live_secret_123", "enz_live_secret_123")
     assert "hydro_secret_123" not in enzonic_deploy._sanitize("failed with hydro_secret_123", "hydro_secret_123")
 
+    # 6. Diagnostic never leaks secret and compares discovered srv_ ID vs configured ID
+    with patch.object(
+        enzonic_deploy,
+        "_api_request",
+        side_effect=[
+            (200, {"data": {"key": {"kind": "customer", "scopes": ["servers:read"]}}}),
+            (200, {"data": [{"id": srv_id, "name": "Nebula manager"}]}),
+        ],
+    ):
+        with pytest.raises(RuntimeError, match="Invalid Enzonic v1 server ID"):
+            enzonic_deploy.diagnose_verify("enz_live_secret_abc", "7fd8fbe4")
+
 
 def test_backup_and_restore_end_to_end(tmp_path):
     """Automate atomic backup + SHA-256/integrity verification + verified restore on isolated temp files."""
@@ -527,7 +539,11 @@ def test_enzonic_http_upload_restart_and_backup_nonprod_server(tmp_path, monkeyp
             if self.headers.get("Authorization") != "Bearer enz_live_nonprod_key":
                 self._send_json(401, {"error": {"code": "unauthorized"}})
                 return
-            if parsed.path == f"/api/v1/servers/{srv_id}":
+            if parsed.path == "/api/v1/me":
+                self._send_json(200, {"data": {"key": {"id": "key_1", "kind": "customer", "scopes": ["servers:read", "servers:files", "servers:power"]}}})
+            elif parsed.path == "/api/v1/servers":
+                self._send_json(200, {"data": [{"id": srv_id, "name": "Nebula manager"}], "next_cursor": None})
+            elif parsed.path == f"/api/v1/servers/{srv_id}":
                 self._send_json(200, {"data": {"id": srv_id, "name": "Nebula manager"}})
             elif parsed.path == f"/api/v1/servers/{srv_id}/resources":
                 state["resource_polls"] += 1
