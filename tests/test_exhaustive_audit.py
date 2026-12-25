@@ -160,7 +160,7 @@ def test_generate_exhaustive_checklist_artifacts():
     matrix_path = REPORT_DIR / "command_test_matrix.json"
     matrix = json.loads(matrix_path.read_text(encoding="utf-8")) if matrix_path.is_file() else {"results": {}}
 
-    live_passed = {"help", "ping", "aistatus", "spam", "say", "serverinfo", "userinfo", "auditclear"}
+    live_passed = {"help", "ping", "aistatus", "spam", "say", "serverinfo", "userinfo", "auditclear", "calc", "uptime", "botinfo"}
     live_failed = {"ai"}
     rows = []
 
@@ -222,7 +222,7 @@ def test_generate_exhaustive_checklist_artifacts():
     })
 
     for u in ALL_UI_COMPONENTS:
-        is_live_ui = u["class_name"] in {"HelpPager", "HelpCommandSelectView"}
+        is_live_ui = u["class_name"] in {"HelpPager", "HelpCommandSearchModal", "HelpCommandSelectView"}
         rows.append({
             "test_id": u["id"],
             "name": f"{u['class_name']}.{u['method']}",

@@ -66,7 +66,7 @@ def bot_mod(tmp_path_factory):
         ),
         encoding="utf-8",
     )
-    live_passed = {"help", "ping", "aistatus", "spam", "say", "serverinfo", "userinfo", "auditclear"}
+    live_passed = {"help", "ping", "aistatus", "spam", "say", "serverinfo", "userinfo", "auditclear", "calc", "uptime", "botinfo"}
     live_failed = {"ai"}
     lines = [
         "# Complete Command-by-Command QA Audit Table (236 Registered Entries)",
@@ -228,7 +228,7 @@ def test_individual_command_registration_permissions_and_args(bot_mod, cmd_entry
             "invalid_args_checked": invalid_checked,
             "required_params": [p.name for p in required_params],
             "test_layer": "unit_and_mocked_discord",
-            "live_discord_tested": name in {"help", "ping", "aistatus", "ai", "spam", "say", "serverinfo", "userinfo", "auditclear"},
+            "live_discord_tested": name in {"help", "ping", "aistatus", "ai", "spam", "say", "serverinfo", "userinfo", "auditclear", "calc", "uptime", "botinfo"},
             "status": "passed",
         }
     else:
