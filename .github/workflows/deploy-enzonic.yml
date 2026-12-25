@@ -4,15 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Operation mode: verify_only (read-only API check) or deploy (upload + restart)"
+        description: "Operation mode: verify_only (read-only), deploy (backup + upload + restart), or rollback (restore latest backup)"
         required: true
         default: "verify_only"
         type: choice
         options:
           - verify_only
           - deploy
+          - rollback
       confirm_deploy:
-        description: "Type VERIFY for verify_only mode, or DEPLOY for full deployment"
+        description: "Type VERIFY for verify_only, DEPLOY for deploy, or ROLLBACK for rollback"
         required: true
         default: ""
         type: string
@@ -34,7 +35,10 @@ jobs:
           elif [ "$MODE" = "deploy" ] && [ "$CONFIRM" != "DEPLOY" ]; then
             echo "Deployment aborted: confirm_deploy must equal DEPLOY for deploy mode."
             exit 1
-          elif [ "$MODE" != "verify_only" ] && [ "$MODE" != "deploy" ]; then
+          elif [ "$MODE" = "rollback" ] && [ "$CONFIRM" != "ROLLBACK" ]; then
+            echo "Rollback aborted: confirm_deploy must equal ROLLBACK for rollback mode."
+            exit 1
+          elif [ "$MODE" != "verify_only" ] && [ "$MODE" != "deploy" ] && [ "$MODE" != "rollback" ]; then
             echo "Invalid mode: $MODE"
             exit 1
           fi
@@ -113,7 +117,7 @@ jobs:
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
         run: python qa/enzonic_deploy.py verify
 
-      - name: Automated pre-deploy backup of live Nebula_manager.py & moderation.sqlite3
+      - name: Durable private pre-deploy backup on Enzonic (/.nebula_backups/)
         env:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
@@ -130,3 +134,30 @@ jobs:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
         run: python qa/enzonic_deploy.py restart
+
+      - name: Automatic rollback of Nebula_manager.py & requirements.txt on deploy/startup failure
+        if: failure()
+        env:
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
+          ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
+        run: python qa/backup_restore.py remote-rollback latest
+
+  rollback-enzonic:
+    needs: pre-deploy-checks
+    if: github.ref == 'refs/heads/main' && github.event.inputs.mode == 'rollback' && github.event.inputs.confirm_deploy == 'ROLLBACK'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore latest durable backup (Nebula_manager.py & requirements.txt) & restart
+        env:
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
+          ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
+        run: python qa/backup_restore.py remote-rollback latest

@@ -526,10 +526,11 @@ def test_enzonic_http_upload_restart_and_backup_nonprod_server(tmp_path, monkeyp
                 cur = "starting" if state["resource_polls"] == 2 else "running"
                 self._send_json(200, {"object": "stats", "attributes": {"current_state": cur}})
             elif parsed.path == f"/api/client/servers/{srv_id}/files/list":
-                data = [
-                    {"attributes": {"name": k.lstrip("/"), "is_file": True, "size": len(v)}}
-                    for k, v in container_files.items()
-                ]
+                req_dir = (qs.get("directory") or ["/"])[0].rstrip("/") + "/"
+                data = []
+                for k, v in container_files.items():
+                    if k.startswith(req_dir) and "/" not in k[len(req_dir):]:
+                        data.append({"attributes": {"name": k[len(req_dir):], "is_file": True, "size": len(v)}})
                 self._send_json(200, {"object": "list", "data": data})
             elif parsed.path == f"/api/client/servers/{srv_id}/files/download":
                 fpath = (qs.get("file") or [""])[0]
@@ -571,11 +572,19 @@ def test_enzonic_http_upload_restart_and_backup_nonprod_server(tmp_path, monkeyp
         monkeypatch.setenv("ENZONIC_SERVER_ID", srv_id)
         monkeypatch.chdir(REPO_ROOT)
 
-        # 1. Pre-deploy remote backup
-        bdir = backup_restore.backup_enzonic_remote("hydro_nonprod_key", srv_id, backup_root=tmp_path / ".backups")
+        # 1. Run 1 (simulated): Pre-deploy durable remote backup persisted to /.nebula_backups/
+        runner1_dir = tmp_path / "runner1"
+        bdir = backup_restore.backup_enzonic_remote(
+            "hydro_nonprod_key", srv_id, backup_root=runner1_dir / ".backups", persist_remote=True
+        )
         backup_restore.verify_backup(bdir)
+        # Simulate ephemeral GitHub Actions runner cleanup after Run 1 exits
+        import shutil
+        shutil.rmtree(runner1_dir)
+        assert any(p.startswith("/.nebula_backups/") for p in state["files_written"])
+        state["files_written"].clear()
 
-        # 2. Verify, Upload, Restart via real HTTP
+        # 2. Verify, Upload, Restart via real HTTP (simulated)
         assert enzonic_deploy.main(["verify"]) == 0
         assert enzonic_deploy.main(["upload"]) == 0
         assert state["files_written"] == ["/Nebula_manager.py", "/requirements.txt"]
@@ -588,6 +597,18 @@ def test_enzonic_http_upload_restart_and_backup_nonprod_server(tmp_path, monkeyp
         assert enzonic_deploy.restart_and_wait("hydro_nonprod_key", srv_id, max_polls=3, poll_interval=0) == "running"
         assert state["power_signals"] == [{"signal": "restart"}]
         assert all(ua == "NebulaManager-Deploy/1.0" for ua in state["user_agents"])
+
+        # 4. Run 2 (simulated separate workflow run): Cross-run rollback from durable /.nebula_backups/latest.json
+        state["files_written"].clear()
+        state["power_signals"].clear()
+        restored = backup_restore.rollback_enzonic_remote("hydro_nonprod_key", srv_id, backup_tag="latest", restart=True)
+        assert restored == {"Nebula_manager.py": len(b"# previous bot\n"), "requirements.txt": len(b"discord.py>=2.3.2\n")}
+        assert state["files_written"] == ["/Nebula_manager.py", "/requirements.txt"]
+        assert container_files["/Nebula_manager.py"] == b"# previous bot\n"
+        assert container_files["/requirements.txt"] == b"discord.py>=2.3.2\n"
+        assert container_files["/moderation.sqlite3"] == db_file.read_bytes()
+        assert container_files["/.env"] == b"DISCORD_TOKEN=do_not_overwrite\n"
+        assert state["power_signals"] == [{"signal": "restart"}]
     finally:
         server.shutdown()
         server.server_close()

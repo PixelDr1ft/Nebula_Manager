@@ -1,9 +1,13 @@
-"""Automated pre-deploy backup & verified restore for Nebula Manager.
+"""Automated pre-deploy backup & verified rollback/restore for Nebula Manager.
 
 Supports:
 1. Local atomic backup of Nebula_manager.py + moderation.sqlite3 (via sqlite3.Connection.backup).
-2. Read-only remote pre-deploy backup from Enzonic Customer API (GET .../files/download).
-3. Cryptographic SHA-256 + SQLite PRAGMA integrity_check verification and verified restore.
+2. Durable, private pre-deploy backup stored on Enzonic's persistent container disk
+   (/.nebula_backups/<stamp>/) so backups survive ephemeral GitHub Actions runners
+   without ever uploading an unencrypted SQLite DB to a public repo or public artifacts.
+3. Verified cross-run rollback that restores ONLY Nebula_manager.py and requirements.txt
+   from /.nebula_backups/<stamp>/, verifies SHA-256 & SQLite integrity, and never
+   overwrites the active /moderation.sqlite3 or /.env.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ import pathlib
 import shutil
 import sqlite3
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
 
@@ -24,6 +29,12 @@ if str(pathlib.Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import enzonic_deploy  # noqa: E402
+
+REMOTE_BACKUP_ROOT = "/.nebula_backups"
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def _sha256(path: pathlib.Path) -> str:
@@ -64,7 +75,7 @@ def create_local_backup(
     bot_filename: str = "Nebula_manager.py",
     db_filename: str = "moderation.sqlite3",
 ) -> pathlib.Path:
-    """Create a timestamped, integrity-verified backup of Nebula_manager.py and moderation.sqlite3."""
+    """Create a timestamped, integrity-verified local backup of Nebula_manager.py and moderation.sqlite3."""
     backup_base = backup_root or (source_dir / ".backups")
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup_dir = backup_base / f"backup-{stamp}"
@@ -155,13 +166,38 @@ def restore_local_backup(
     return restored
 
 
+def _download_remote_bytes(api_key: str, server_id: str, remote_path: str) -> bytes:
+    query = urllib.parse.urlencode({"file": remote_path})
+    _, dl = enzonic_deploy._api_request("GET", f"/servers/{server_id}/files/download?{query}", api_key)
+    url = str(((dl or {}).get("attributes") or {}).get("url") or "").strip()
+    if not url:
+        raise RuntimeError(f"Enzonic download response missing attributes.url for {remote_path}")
+    req = urllib.request.Request(url, headers={"User-Agent": "NebulaManager-Deploy/1.0"})
+    with urllib.request.urlopen(req, timeout=60.0) as resp:
+        return resp.read()
+
+
+def _write_remote_bytes(api_key: str, server_id: str, remote_path: str, data: bytes) -> None:
+    query = urllib.parse.urlencode({"file": remote_path})
+    status, _ = enzonic_deploy._api_request(
+        "POST",
+        f"/servers/{server_id}/files/write?{query}",
+        api_key,
+        raw_bytes=data,
+        content_type="text/plain",
+    )
+    if status not in (200, 204):
+        raise RuntimeError(f"Unexpected HTTP {status} writing {remote_path}")
+
+
 def backup_enzonic_remote(
     api_key: str,
     server_id: str,
     backup_root: pathlib.Path | None = None,
-    files: tuple[str, ...] = ("Nebula_manager.py", "moderation.sqlite3"),
+    files: tuple[str, ...] = ("Nebula_manager.py", "requirements.txt", "moderation.sqlite3"),
+    persist_remote: bool = True,
 ) -> pathlib.Path:
-    """Download read-only pre-deploy snapshot from Enzonic Customer API via signed download URLs."""
+    """Download pre-deploy snapshot, verify SQLite integrity, and persist privately on Enzonic (/.nebula_backups/)."""
     resolved_id, _, _ = enzonic_deploy.resolve_and_verify_server(api_key, server_id)
     backup_base = backup_root or (ROOT_DIR / ".backups")
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -169,29 +205,121 @@ def backup_enzonic_remote(
     backup_dir.mkdir(parents=True, exist_ok=True)
 
     manifest_files: dict[str, dict] = {}
+    verified_payloads: dict[str, bytes] = {}
     for fname in files:
-        query = urllib.parse.urlencode({"file": f"/{fname}"})
-        _, dl = enzonic_deploy._api_request("GET", f"/servers/{resolved_id}/files/download?{query}", api_key)
-        url = str(((dl or {}).get("attributes") or {}).get("url") or "").strip()
-        if not url:
-            raise RuntimeError(f"Enzonic download response missing attributes.url for {fname}")
-
-        req = urllib.request.Request(url, headers={"User-Agent": "NebulaManager-Deploy/1.0"})
-        with urllib.request.urlopen(req, timeout=60.0) as resp:
-            data = resp.read()
+        raw = _download_remote_bytes(api_key, resolved_id, f"/{fname}")
         out_path = backup_dir / fname
-        out_path.write_bytes(data)
+        out_path.write_bytes(raw)
 
-        entry: dict[str, object] = {"size": len(data), "sha256": _sha256(out_path)}
         if fname.endswith(".sqlite3"):
+            # Produce an atomic, self-contained SQLite snapshot and verify integrity.
+            clean_path = backup_dir / f".clean_{fname}"
+            _atomic_sqlite_copy(out_path, clean_path)
+            os.replace(clean_path, out_path)
             if not _sqlite_integrity_ok(out_path):
                 raise RuntimeError(f"Downloaded {fname} failed SQLite PRAGMA integrity_check.")
-            entry["sqlite_integrity"] = "ok"
+            raw = out_path.read_bytes()
+            entry: dict[str, object] = {"size": len(raw), "sha256": _sha256_bytes(raw), "sqlite_integrity": "ok"}
+        else:
+            entry = {"size": len(raw), "sha256": _sha256_bytes(raw)}
         manifest_files[fname] = entry
+        verified_payloads[fname] = raw
 
-    manifest = {"created_utc": stamp, "source": f"enzonic:{resolved_id}", "files": manifest_files}
-    (backup_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    remote_tag = f"predeploy-{stamp}"
+    manifest = {
+        "created_utc": stamp,
+        "backup_tag": remote_tag,
+        "source": f"enzonic:{resolved_id}",
+        "remote_dir": f"{REMOTE_BACKUP_ROOT}/{remote_tag}",
+        "files": manifest_files,
+    }
+    manifest_bytes = json.dumps(manifest, indent=2).encode("utf-8")
+    (backup_dir / "manifest.json").write_bytes(manifest_bytes)
+
+    if persist_remote:
+        remote_dir = f"{REMOTE_BACKUP_ROOT}/{remote_tag}"
+        for fname, payload in verified_payloads.items():
+            _write_remote_bytes(api_key, resolved_id, f"{remote_dir}/{fname}", payload)
+        _write_remote_bytes(api_key, resolved_id, f"{remote_dir}/manifest.json", manifest_bytes)
+        latest_ptr = json.dumps({"backup_tag": remote_tag, "remote_dir": remote_dir, "created_utc": stamp}).encode("utf-8")
+        _write_remote_bytes(api_key, resolved_id, f"{REMOTE_BACKUP_ROOT}/latest.json", latest_ptr)
+
+        dir_query = urllib.parse.urlencode({"directory": remote_dir})
+        _, listing = enzonic_deploy._api_request("GET", f"/servers/{resolved_id}/files/list?{dir_query}", api_key)
+        remote_sizes = {
+            str(((item or {}).get("attributes") or {}).get("name") or ""): int(
+                ((item or {}).get("attributes") or {}).get("size") or 0
+            )
+            for item in (listing.get("data") or [])
+            if ((item or {}).get("attributes") or {}).get("is_file")
+        }
+        for fname, payload in verified_payloads.items():
+            if remote_sizes.get(fname) != len(payload):
+                raise RuntimeError(f"Durable remote backup size mismatch for {fname}")
+
     return backup_dir
+
+
+def rollback_enzonic_remote(
+    api_key: str,
+    server_id: str,
+    backup_tag: str = "latest",
+    restart: bool = True,
+) -> dict[str, int]:
+    """Restore ONLY Nebula_manager.py & requirements.txt from durable /.nebula_backups/<tag>/ without touching moderation.sqlite3."""
+    resolved_id, _, _ = enzonic_deploy.resolve_and_verify_server(api_key, server_id)
+    if backup_tag == "latest":
+        latest_raw = _download_remote_bytes(api_key, resolved_id, f"{REMOTE_BACKUP_ROOT}/latest.json")
+        latest = json.loads(latest_raw.decode("utf-8"))
+        remote_dir = str(latest.get("remote_dir") or "").strip()
+        if not remote_dir.startswith(f"{REMOTE_BACKUP_ROOT}/"):
+            raise RuntimeError(f"Invalid latest backup pointer: {remote_dir!r}")
+    else:
+        remote_dir = f"{REMOTE_BACKUP_ROOT}/{backup_tag.strip('/')}"
+
+    manifest_raw = _download_remote_bytes(api_key, resolved_id, f"{remote_dir}/manifest.json")
+    manifest = json.loads(manifest_raw.decode("utf-8"))
+    files_meta = manifest.get("files") or {}
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = pathlib.Path(tmpdir)
+        # Verify backed-up SQLite integrity read-only without ever writing it back to /moderation.sqlite3.
+        if "moderation.sqlite3" in files_meta:
+            db_bytes = _download_remote_bytes(api_key, resolved_id, f"{remote_dir}/moderation.sqlite3")
+            if _sha256_bytes(db_bytes) != files_meta["moderation.sqlite3"].get("sha256"):
+                raise RuntimeError("Rollback aborted: backed-up moderation.sqlite3 SHA-256 mismatch.")
+            tmp_db = tmp_path / "moderation.sqlite3"
+            tmp_db.write_bytes(db_bytes)
+            if not _sqlite_integrity_ok(tmp_db):
+                raise RuntimeError("Rollback aborted: backed-up moderation.sqlite3 failed integrity_check.")
+
+        restored_sizes: dict[str, int] = {}
+        for fname in enzonic_deploy.FILES_TO_DEPLOY:
+            if fname not in files_meta:
+                raise RuntimeError(f"Rollback aborted: {fname} missing from backup manifest.")
+            raw = _download_remote_bytes(api_key, resolved_id, f"{remote_dir}/{fname}")
+            if _sha256_bytes(raw) != files_meta[fname].get("sha256"):
+                raise RuntimeError(f"Rollback aborted: SHA-256 mismatch for {fname}.")
+            _write_remote_bytes(api_key, resolved_id, f"/{fname}", raw)
+            restored_sizes[fname] = len(raw)
+
+    dir_query = urllib.parse.urlencode({"directory": "/"})
+    _, listing = enzonic_deploy._api_request("GET", f"/servers/{resolved_id}/files/list?{dir_query}", api_key)
+    remote_sizes = {
+        str(((item or {}).get("attributes") or {}).get("name") or ""): int(
+            ((item or {}).get("attributes") or {}).get("size") or 0
+        )
+        for item in (listing.get("data") or [])
+        if ((item or {}).get("attributes") or {}).get("is_file")
+    }
+    for fname, expected_size in restored_sizes.items():
+        if remote_sizes.get(fname) != expected_size:
+            raise RuntimeError(f"Rollback verification failed for {fname}: remote={remote_sizes.get(fname)} expected={expected_size}")
+
+    if restart:
+        enzonic_deploy.restart_and_wait(api_key, resolved_id)
+
+    return restored_sizes
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -209,17 +337,22 @@ def main(argv: list[str] | None = None) -> int:
         verify_backup(pathlib.Path(args[1]))
         print(f"BACKUP_VERIFY_OK: {args[1]}")
         return 0
-    if cmd == "remote-backup":
+    if cmd in {"remote-backup", "remote-rollback"}:
         api_key = (os.getenv("ENZONIC_API_KEY") or "").strip()
         server_id = (os.getenv("ENZONIC_SERVER_ID") or "").strip()
         if not api_key:
             print("Missing ENZONIC_API_KEY.")
             return 1
-        bdir = backup_enzonic_remote(api_key, server_id)
-        verify_backup(bdir)
-        print(f"REMOTE_BACKUP_OK: {bdir}")
+        if cmd == "remote-backup":
+            bdir = backup_enzonic_remote(api_key, server_id, persist_remote=True)
+            verify_backup(bdir)
+            print(f"REMOTE_BACKUP_OK: {bdir}")
+            return 0
+        tag = args[1] if len(args) > 1 else "latest"
+        restored = rollback_enzonic_remote(api_key, server_id, backup_tag=tag, restart=True)
+        print(f"REMOTE_ROLLBACK_OK: {restored}")
         return 0
-    print("Usage: python qa/backup_restore.py [local-backup|verify <dir>|remote-backup]")
+    print("Usage: python qa/backup_restore.py [local-backup|verify <dir>|remote-backup|remote-rollback [tag]]")
     return 2
 
 
