@@ -235,6 +235,52 @@ def restart_and_wait(api_key: str, server_id: str, max_polls: int = 12, poll_int
     raise RuntimeError(f"Bot process did not reach 'running' state within {max_polls} polls.")
 
 
+def _key_kind_label(api_key: str) -> str:
+    if api_key.startswith("enz_live_"):
+        return "enz_live_*"
+    if api_key.startswith("hydro_"):
+        return "hydro_*"
+    return "unknown_prefix"
+
+
+def diagnose_verify(api_key: str, configured_server_id: str = "") -> tuple[str, str, str]:
+    """Read-only v1 diagnostic: checks /me, /servers, and compares against configured ENZONIC_SERVER_ID without revealing secrets."""
+    key_label = _key_kind_label(api_key)
+    id_valid_v1 = bool(SERVER_ID_RE.fullmatch(configured_server_id.strip())) if configured_server_id.strip() else False
+    print(f"Enzonic diagnostic: key_prefix={key_label}, configured_server_id_valid_v1_format={id_valid_v1}")
+
+    try:
+        _, me = _api_request("GET", "/me", api_key)
+        me_key = ((me or {}).get("data") or {}).get("key") or {}
+        print(f"Enzonic v1 /me ok: kind={me_key.get('kind')!r}, scopes={me_key.get('scopes')!r}")
+    except RuntimeError as exc:
+        print(f"Enzonic v1 /me failed: {exc}")
+
+    try:
+        _, listing = _api_request("GET", "/servers", api_key)
+        items = listing.get("data") if isinstance(listing, dict) else None
+        if isinstance(items, list):
+            matches = [
+                item for item in items
+                if isinstance(item, dict) and "nebula" in str(item.get("name") or "").casefold()
+            ]
+            if len(matches) == 1:
+                discovered_id = str(matches[0].get("id") or "").strip()
+                exact_match = bool(configured_server_id.strip()) and (discovered_id == configured_server_id.strip())
+                print(
+                    f"Enzonic v1 /servers discovered Nebula server id={discovered_id!r}, "
+                    f"matches_configured_secret={exact_match}"
+                )
+            else:
+                print(f"Enzonic v1 /servers returned {len(items)} servers, {len(matches)} matching 'nebula'.")
+    except RuntimeError as exc:
+        print(f"Enzonic v1 /servers failed: {exc}")
+        if key_label == "hydro_*":
+            print("Hint: ENZONIC_API_KEY uses the Customer Panel 'hydro_*' format (https://panel.enzonic.com/api/client), not 'enz_live_*'.")
+
+    return resolve_and_verify_server(api_key, configured_server_id)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if not args or args[0] not in {"verify", "upload", "restart"}:
@@ -247,10 +293,12 @@ def main(argv: list[str] | None = None) -> int:
         print("Missing ENZONIC_API_KEY.")
         return 1
 
-    resolved_id, name, state = resolve_and_verify_server(api_key, server_id)
     if args[0] == "verify":
+        resolved_id, name, state = diagnose_verify(api_key, server_id)
         print(f"Verified Enzonic v1 server {resolved_id} (name={name!r}, state={state!r})")
         return 0
+
+    resolved_id, name, state = resolve_and_verify_server(api_key, server_id)
     if args[0] == "upload":
         verified = upload_release_files(api_key, resolved_id, directory="/")
         print(f"Uploaded & verified via Enzonic v1 API: {verified}")
