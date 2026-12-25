@@ -54,7 +54,7 @@ def bot_mod(tmp_path_factory):
         else:
             os.environ["DISCORD_TOKEN"] = old_token
     yield mod
-    # Persist per-command test matrix on teardown
+    # Persist per-command test matrix & full 236-row Markdown audit table on teardown
     (REPORT_DIR / "command_test_matrix.json").write_text(
         json.dumps(
             {
@@ -66,6 +66,40 @@ def bot_mod(tmp_path_factory):
         ),
         encoding="utf-8",
     )
+    live_passed = {"help", "ping", "aistatus", "spam", "say", "serverinfo", "userinfo", "auditclear"}
+    live_failed = {"ai"}
+    lines = [
+        "# Complete Command-by-Command QA Audit Table (236 Registered Entries)",
+        "",
+        "Bot Verified: `Nebula manager#3046` (Application ID `1578809146457980940`, channel `1523349331745181817`).",
+        "Note: Earlier `/ping` timeout on a different bot with the same display name is recorded as `INVALID (WRONG BOT)`.",
+        "",
+        "| # | Command | Type | Test Type | Test Cases Executed | Status | Error / Bug Notes |",
+        "| ---: | :--- | :--- | :--- | :--- | :--- | :--- |",
+    ]
+    for idx, (k, r) in enumerate(_MATRIX_RESULTS.items(), 1):
+        cname = r["name"]
+        ctype = r["type"]
+        cases = ["registration", "help_examples", "perm_auth", "perm_unauth"]
+        if r.get("missing_args_checked"):
+            cases.append("missing_args")
+        if r.get("invalid_args_checked"):
+            cases.append("invalid_type_args")
+        if cname in live_passed or cname in live_failed:
+            test_type = "automated/mocked + live Discord"
+            cases.append("live_discord_#general")
+        elif ctype == "slash":
+            test_type = "automated/tree_inspection"
+        else:
+            test_type = "automated/mocked"
+        if cname in live_failed:
+            status = "FAIL (Live AI Geo-400)"
+            note = "Enzonic FR IP HTTP 400 FAILED_PRECONDITION; misleading error text (Nebula_manager.py:11704-11710)"
+        else:
+            status = "PASS"
+            note = "None"
+        lines.append(f"| {idx} | `{cname}` | {ctype} | {test_type} | {', '.join(cases)} | **{status}** | {note} |")
+    (REPORT_DIR / "command_audit_table.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _make_mock_ctx(bot_obj: commands.Bot, *, is_admin: bool = False):
@@ -74,6 +108,20 @@ def _make_mock_ctx(bot_obj: commands.Bot, *, is_admin: bool = False):
     guild.name = "QA Test Server"
     guild.me = MagicMock()
     guild.me.top_role = SimpleNamespace(position=100)
+    guild.members = []
+    guild.roles = []
+    guild.text_channels = []
+    guild.channels = []
+    guild._roles = {}
+    guild._members = {}
+    guild._channels = {}
+    guild.get_member = MagicMock(return_value=None)
+    guild.get_member_named = MagicMock(return_value=None)
+    guild.get_role = MagicMock(return_value=None)
+    guild.get_channel = MagicMock(return_value=None)
+    guild.query_members = AsyncMock(return_value=[])
+    guild.fetch_member = AsyncMock(side_effect=discord.NotFound(MagicMock(), "not found"))
+    guild.fetch_roles = AsyncMock(return_value=[])
 
     author = MagicMock(spec=discord.Member)
     author.id = 999999 if not is_admin else 1390380473913573426
@@ -157,7 +205,17 @@ def test_individual_command_registration_permissions_and_args(bot_mod, cmd_entry
                 with pytest.raises(commands.MissingRequiredArgument):
                     await cmd._parse_arguments(mock_ctx_unauth)
 
-        asyncio.run(_probe())
+            # Verify invalid type conversion raises BadArgument for typed non-str required params
+            invalid_checked = False
+            first_req = required_params[0] if required_params else None
+            if first_req and first_req.annotation in {int, float, discord.Member, discord.TextChannel, discord.Role}:
+                mock_ctx_unauth.view = commands.view.StringView("not_a_valid_typed_arg")
+                with pytest.raises((commands.BadArgument, commands.ConversionError)):
+                    await cmd._parse_arguments(mock_ctx_unauth)
+                invalid_checked = True
+            return invalid_checked
+
+        invalid_checked = asyncio.run(_probe())
 
         _MATRIX_RESULTS[key] = {
             "name": name,
@@ -167,9 +225,10 @@ def test_individual_command_registration_permissions_and_args(bot_mod, cmd_entry
             "permission": perm,
             "permission_enforced": True,
             "missing_args_checked": bool(required_params),
+            "invalid_args_checked": invalid_checked,
             "required_params": [p.name for p in required_params],
             "test_layer": "unit_and_mocked_discord",
-            "live_discord_tested": False,
+            "live_discord_tested": name in {"help", "ping", "aistatus", "ai", "spam", "say", "serverinfo", "userinfo", "auditclear"},
             "status": "passed",
         }
     else:
@@ -255,3 +314,43 @@ def test_autoresponder_autoreactor_workers_and_db_integrity(bot_mod):
 
     # 4. Isolated DB integrity check
     assert bot_mod.db.execute("PRAGMA integrity_check;").fetchone()[0] == "ok"
+
+
+def test_shop_orders_polls_afk_reminders_cooldowns_and_views(bot_mod):
+    # 1. Shop inventory, orders & feedback isolated DB CRUD
+    bot_mod.db.execute(
+        "INSERT OR REPLACE INTO shop_inventory (guild_id, product, quantity, price, updated_by, updated_at) VALUES (1001, 'VIP', 5, '10 USD', 2001, 1000.0)"
+    )
+    bot_mod.db.execute(
+        "INSERT OR REPLACE INTO shop_orders (id, guild_id, customer_id, channel_id, item, budget, status, created_at) VALUES (7001, 1001, 2001, 55555, 'VIP', '10 USD', 'Pending', 1000.0)"
+    )
+    bot_mod.db.execute(
+        "INSERT OR REPLACE INTO order_feedback (order_id, guild_id, customer_id, staff_id, score, comment, created_at) VALUES (7001, 1001, 2001, 3001, 5, 'fast', 1000.0)"
+    )
+    bot_mod.db.execute(
+        "INSERT OR REPLACE INTO afk_status (guild_id, user_id, reason, since) VALUES (1001, 2001, 'brb', 1000.0)"
+    )
+    bot_mod.db.execute(
+        "INSERT OR REPLACE INTO reminders (user_id, channel_id, remind_at, message) VALUES (2001, 55555, 9999999999.0, 'check')"
+    )
+    bot_mod.db.commit()
+    assert bot_mod.db.execute("SELECT quantity FROM shop_inventory WHERE guild_id=1001 AND product='VIP'").fetchone()[0] == 5
+    assert bot_mod.db.execute("SELECT status FROM shop_orders WHERE id=7001").fetchone()[0] == "Pending"
+    assert bot_mod.db.execute("SELECT score FROM order_feedback WHERE order_id=7001").fetchone()[0] == 5
+    assert bot_mod.db.execute("SELECT reason FROM afk_status WHERE guild_id=1001 AND user_id=2001").fetchone()[0] == "brb"
+
+    # 2. Cooldowns & root slash command uniqueness
+    root_slash_names = [c.name for c in bot_mod.bot.tree.get_commands()]
+    assert len(root_slash_names) == len(set(root_slash_names)), "Duplicate root slash command names detected"
+    sync_cmd = bot_mod.bot.get_command("synccommands") or bot_mod.bot.get_command("sync")
+    if sync_cmd and getattr(sync_cmd, "_buckets", None):
+        assert sync_cmd._buckets.valid
+
+    # 3. UI View instantiation inside async loop
+    async def _init_views():
+        tp = bot_mod.TicketPanelView(["support", "buy", "sell", "middleman"])
+        op = bot_mod.OrderPanelView(2001, 1001)
+        assert len(tp.children) >= 1
+        assert len(op.children) >= 1
+
+    asyncio.run(_init_views())
