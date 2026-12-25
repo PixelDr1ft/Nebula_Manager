@@ -167,27 +167,39 @@ def restore_local_backup(
 
 
 def _download_remote_bytes(api_key: str, server_id: str, remote_path: str) -> bytes:
-    query = urllib.parse.urlencode({"file": remote_path})
-    _, dl = enzonic_deploy._api_request("GET", f"/servers/{server_id}/files/download?{query}", api_key)
-    url = str(((dl or {}).get("attributes") or {}).get("url") or "").strip()
+    _, dl = enzonic_deploy._api_request(
+        "POST",
+        f"/servers/{server_id}/files/download-url",
+        api_key,
+        json_body={"file": remote_path},
+    )
+    data = dl.get("data") if isinstance(dl, dict) else None
+    url = str((data or {}).get("url") or "").strip()
+    method = str((data or {}).get("method") or "GET").strip().upper()
     if not url:
-        raise RuntimeError(f"Enzonic download response missing attributes.url for {remote_path}")
-    req = urllib.request.Request(url, headers={"User-Agent": "NebulaManager-Deploy/1.0"})
+        raise RuntimeError(f"Enzonic download-url response missing data.url for {remote_path}")
+    req = urllib.request.Request(url, headers={"User-Agent": "NebulaManager-Deploy/1.0"}, method=method)
     with urllib.request.urlopen(req, timeout=60.0) as resp:
         return resp.read()
 
 
-def _write_remote_bytes(api_key: str, server_id: str, remote_path: str, data: bytes) -> None:
-    query = urllib.parse.urlencode({"file": remote_path})
-    status, _ = enzonic_deploy._api_request(
-        "POST",
-        f"/servers/{server_id}/files/write?{query}",
-        api_key,
-        raw_bytes=data,
-        content_type="text/plain",
-    )
-    if status not in (200, 204):
-        raise RuntimeError(f"Unexpected HTTP {status} writing {remote_path}")
+def _ensure_remote_backup_dirs(api_key: str, server_id: str, remote_tag: str) -> str:
+    root_entries = enzonic_deploy.list_directory(api_key, server_id, directory="/")
+    if ".nebula_backups" not in root_entries:
+        enzonic_deploy.create_directory(api_key, server_id, root="/", name=".nebula_backups")
+    enzonic_deploy.create_directory(api_key, server_id, root=REMOTE_BACKUP_ROOT, name=remote_tag)
+    return f"{REMOTE_BACKUP_ROOT}/{remote_tag}"
+
+
+def _write_remote_file(api_key: str, server_id: str, remote_dir: str, fname: str, payload: bytes) -> None:
+    remote_path = f"{remote_dir.rstrip('/')}/{fname}" if remote_dir != "/" else f"/{fname}"
+    if not fname.endswith(".sqlite3") and len(payload) <= enzonic_deploy.MAX_TEXT_CONTENT_BYTES:
+        try:
+            enzonic_deploy.write_text_file(api_key, server_id, remote_path, payload.decode("utf-8"))
+            return
+        except UnicodeDecodeError:
+            pass
+    enzonic_deploy.upload_binary_via_url(api_key, server_id, remote_dir, fname, payload)
 
 
 def backup_enzonic_remote(
@@ -212,7 +224,6 @@ def backup_enzonic_remote(
         out_path.write_bytes(raw)
 
         if fname.endswith(".sqlite3"):
-            # Produce an atomic, self-contained SQLite snapshot and verify integrity.
             clean_path = backup_dir / f".clean_{fname}"
             _atomic_sqlite_copy(out_path, clean_path)
             os.replace(clean_path, out_path)
@@ -237,24 +248,18 @@ def backup_enzonic_remote(
     (backup_dir / "manifest.json").write_bytes(manifest_bytes)
 
     if persist_remote:
-        remote_dir = f"{REMOTE_BACKUP_ROOT}/{remote_tag}"
+        remote_dir = _ensure_remote_backup_dirs(api_key, resolved_id, remote_tag)
         for fname, payload in verified_payloads.items():
-            _write_remote_bytes(api_key, resolved_id, f"{remote_dir}/{fname}", payload)
-        _write_remote_bytes(api_key, resolved_id, f"{remote_dir}/manifest.json", manifest_bytes)
+            _write_remote_file(api_key, resolved_id, remote_dir, fname, payload)
+        _write_remote_file(api_key, resolved_id, remote_dir, "manifest.json", manifest_bytes)
         latest_ptr = json.dumps({"backup_tag": remote_tag, "remote_dir": remote_dir, "created_utc": stamp}).encode("utf-8")
-        _write_remote_bytes(api_key, resolved_id, f"{REMOTE_BACKUP_ROOT}/latest.json", latest_ptr)
+        _write_remote_file(api_key, resolved_id, REMOTE_BACKUP_ROOT, "latest.json", latest_ptr)
 
-        dir_query = urllib.parse.urlencode({"directory": remote_dir})
-        _, listing = enzonic_deploy._api_request("GET", f"/servers/{resolved_id}/files/list?{dir_query}", api_key)
-        remote_sizes = {
-            str(((item or {}).get("attributes") or {}).get("name") or ""): int(
-                ((item or {}).get("attributes") or {}).get("size") or 0
-            )
-            for item in (listing.get("data") or [])
-            if ((item or {}).get("attributes") or {}).get("is_file")
-        }
+        entries = enzonic_deploy.list_directory(api_key, resolved_id, directory=remote_dir)
         for fname, payload in verified_payloads.items():
-            if remote_sizes.get(fname) != len(payload):
+            entry_info = entries.get(fname)
+            remote_size = int((entry_info or {}).get("size") or 0)
+            if not entry_info or remote_size != len(payload):
                 raise RuntimeError(f"Durable remote backup size mismatch for {fname}")
 
     return backup_dir
@@ -283,7 +288,6 @@ def rollback_enzonic_remote(
 
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp_path = pathlib.Path(tmpdir)
-        # Verify backed-up SQLite integrity read-only without ever writing it back to /moderation.sqlite3.
         if "moderation.sqlite3" in files_meta:
             db_bytes = _download_remote_bytes(api_key, resolved_id, f"{remote_dir}/moderation.sqlite3")
             if _sha256_bytes(db_bytes) != files_meta["moderation.sqlite3"].get("sha256"):
@@ -300,21 +304,15 @@ def rollback_enzonic_remote(
             raw = _download_remote_bytes(api_key, resolved_id, f"{remote_dir}/{fname}")
             if _sha256_bytes(raw) != files_meta[fname].get("sha256"):
                 raise RuntimeError(f"Rollback aborted: SHA-256 mismatch for {fname}.")
-            _write_remote_bytes(api_key, resolved_id, f"/{fname}", raw)
+            _write_remote_file(api_key, resolved_id, "/", fname, raw)
             restored_sizes[fname] = len(raw)
 
-    dir_query = urllib.parse.urlencode({"directory": "/"})
-    _, listing = enzonic_deploy._api_request("GET", f"/servers/{resolved_id}/files/list?{dir_query}", api_key)
-    remote_sizes = {
-        str(((item or {}).get("attributes") or {}).get("name") or ""): int(
-            ((item or {}).get("attributes") or {}).get("size") or 0
-        )
-        for item in (listing.get("data") or [])
-        if ((item or {}).get("attributes") or {}).get("is_file")
-    }
+    entries = enzonic_deploy.list_directory(api_key, resolved_id, directory="/")
     for fname, expected_size in restored_sizes.items():
-        if remote_sizes.get(fname) != expected_size:
-            raise RuntimeError(f"Rollback verification failed for {fname}: remote={remote_sizes.get(fname)} expected={expected_size}")
+        entry_info = entries.get(fname)
+        remote_size = int((entry_info or {}).get("size") or 0)
+        if not entry_info or remote_size != expected_size:
+            raise RuntimeError(f"Rollback verification failed for {fname}: remote={remote_size} expected={expected_size}")
 
     if restart:
         enzonic_deploy.restart_and_wait(api_key, resolved_id)
