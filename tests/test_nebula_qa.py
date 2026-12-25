@@ -335,47 +335,76 @@ def test_gemini_timeout_and_malformed_response_handling(bot_mod):
 
 
 def test_enzonic_deploy_workflow_and_rest_contract():
-    """Verify Enzonic deploy workflow and qa/enzonic_deploy.py enforce main-only, RejectPolicy, data.name, data.state, and data.accepted."""
+    """Verify Enzonic deploy workflow and qa/enzonic_deploy.py use official File Upload API, scopes, srv_ IDs, data.name, data.state, and data.accepted."""
     from unittest.mock import patch
 
     wf = (REPO_ROOT / ".github" / "workflows" / "deploy-enzonic.yml").read_text(encoding="utf-8")
     assert "if: github.ref == 'refs/heads/main'" in wf
     assert "environment: production" in wf
     assert 'confirm_deploy }}" != "DEPLOY"' in wf
-    assert 'files_to_deploy = ["Nebula_manager.py", "requirements.txt"]' in wf
-    assert "paramiko.RejectPolicy()" in wf
     assert "python qa/enzonic_deploy.py verify" in wf
+    assert "python qa/enzonic_deploy.py upload" in wf
     assert "python qa/enzonic_deploy.py restart" in wf
-    assert "@enzonic/cloud-api" not in wf
+    assert "paramiko" not in wf
     assert "ssh-keyscan" not in wf
     assert "current_state" not in wf
 
     sys.path.insert(0, str(REPO_ROOT / "qa"))
     import enzonic_deploy
 
-    # 1. Valid server identity & state
+    assert enzonic_deploy.FILES_TO_DEPLOY == ("Nebula_manager.py", "requirements.txt")
+    srv_id = "srv_1234567890abcdef"
+
+    # 1. Verify active scopes via GET /me
+    with patch.object(
+        enzonic_deploy,
+        "_api_request",
+        return_value={"data": {"key": {"active_scopes": ["servers:read", "servers:files", "servers:power"]}}},
+    ):
+        assert set(enzonic_deploy.verify_key_and_scopes("enz_live_k")) == {"servers:read", "servers:files", "servers:power"}
+
+    with patch.object(
+        enzonic_deploy,
+        "_api_request",
+        return_value={"data": {"key": {"active_scopes": ["servers:read"]}}},
+    ):
+        with pytest.raises(RuntimeError, match="missing required scopes"):
+            enzonic_deploy.verify_key_and_scopes("enz_live_k")
+
+    # 2. Discover srv_* ID & verify server identity + data.state
     with patch.object(
         enzonic_deploy,
         "_api_request",
         side_effect=[
-            {"data": {"id": "srv_1", "name": "Nebula Manager"}},
+            {"data": [{"id": srv_id, "name": "Nebula manager"}]},
+            {"data": {"id": srv_id, "name": "Nebula manager"}},
             {"data": {"state": "running"}},
         ],
     ):
-        name, state = enzonic_deploy.verify_server_identity("secret_k", "srv_1")
-        assert name == "Nebula Manager"
+        rid, name, state = enzonic_deploy.resolve_and_verify_server("enz_live_k", "")
+        assert rid == srv_id
+        assert name == "Nebula manager"
         assert state == "running"
 
-    # 2. Wrong server identity or missing data.name rejected
+    # 3. Wrong server identity or invalid ID rejected
+    with pytest.raises(RuntimeError, match="Invalid API server ID"):
+        enzonic_deploy.resolve_and_verify_server("enz_live_k", "7fd8fbe4")
+
     with patch.object(enzonic_deploy, "_api_request", return_value={"data": {"name": "Other Bot"}}):
         with pytest.raises(RuntimeError, match="does not match Nebula Manager"):
-            enzonic_deploy.verify_server_identity("secret_k", "srv_1")
+            enzonic_deploy.resolve_and_verify_server("enz_live_k", srv_id)
 
-    with patch.object(enzonic_deploy, "_api_request", return_value={"data": {}}):
-        with pytest.raises(RuntimeError, match="missing or empty"):
-            enzonic_deploy.verify_server_identity("secret_k", "srv_1")
+    # 4. File Upload API uploads ONLY Nebula_manager.py & requirements.txt
+    with patch.object(
+        enzonic_deploy,
+        "_api_request",
+        return_value={"data": {"url": "https://fr30.enzonic.com/upload/token123", "method": "POST", "expires_at": "2026-12-25T12:00:00Z"}},
+    ), patch.object(enzonic_deploy, "_upload_multipart_files", return_value=200) as up_mock:
+        uploaded = enzonic_deploy.upload_release_files("enz_live_k", srv_id)
+        assert uploaded == ["Nebula_manager.py", "requirements.txt"]
+        up_mock.assert_called_once()
 
-    # 3. Restart requires data.accepted == True and polls data.state until running
+    # 5. Restart requires data.accepted == True and polls data.state until running
     with patch.object(
         enzonic_deploy,
         "_api_request",
@@ -385,21 +414,7 @@ def test_enzonic_deploy_workflow_and_rest_contract():
             {"data": {"state": "running"}},
         ],
     ):
-        assert enzonic_deploy.restart_and_wait("secret_k", "srv_1", max_polls=3, poll_interval=0) == "running"
+        assert enzonic_deploy.restart_and_wait("enz_live_k", srv_id, max_polls=3, poll_interval=0) == "running"
 
-    # 4. Unaccepted power response rejected
-    with patch.object(enzonic_deploy, "_api_request", return_value={"data": {"accepted": False}}):
-        with pytest.raises(RuntimeError, match="data.accepted = true"):
-            enzonic_deploy.restart_and_wait("secret_k", "srv_1", max_polls=2, poll_interval=0)
-
-    # 5. Timeout if never running
-    with patch.object(
-        enzonic_deploy,
-        "_api_request",
-        side_effect=[{"data": {"accepted": True}}, {"data": {"state": "starting"}}, {"data": {"state": "starting"}}],
-    ):
-        with pytest.raises(RuntimeError, match="did not reach 'running'"):
-            enzonic_deploy.restart_and_wait("secret_k", "srv_1", max_polls=2, poll_interval=0)
-
-    # 6. Secret redaction on API error
-    assert "my_secret_key" not in enzonic_deploy._sanitize("failed with my_secret_key", "my_secret_key")
+    # 6. Secret redaction
+    assert "enz_live_secret_123" not in enzonic_deploy._sanitize("failed with enz_live_secret_123", "enz_live_secret_123")

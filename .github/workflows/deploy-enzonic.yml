@@ -53,86 +53,27 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate Enzonic SFTP & REST API secrets without exposing values
+      - name: Validate Enzonic API secrets without exposing values
         env:
-          ENZONIC_SFTP_HOST: ${{ secrets.ENZONIC_SFTP_HOST }}
-          ENZONIC_SFTP_PORT: ${{ secrets.ENZONIC_SFTP_PORT }}
-          ENZONIC_SFTP_USERNAME: ${{ secrets.ENZONIC_SFTP_USERNAME }}
-          ENZONIC_SFTP_PASSWORD: ${{ secrets.ENZONIC_SFTP_PASSWORD }}
-          ENZONIC_SFTP_REMOTE_PATH: ${{ secrets.ENZONIC_SFTP_REMOTE_PATH }}
-          ENZONIC_SFTP_HOST_KEY: ${{ secrets.ENZONIC_SFTP_HOST_KEY }}
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
         run: |
-          for var in ENZONIC_SFTP_HOST ENZONIC_SFTP_USERNAME ENZONIC_SFTP_PASSWORD ENZONIC_SFTP_HOST_KEY ENZONIC_API_KEY ENZONIC_SERVER_ID; do
-            if [ -z "${!var}" ]; then
-              echo "Missing required GitHub Secret: $var"
-              exit 1
-            fi
-          done
+          if [ -z "$ENZONIC_API_KEY" ]; then
+            echo "Missing required GitHub Secret: ENZONIC_API_KEY"
+            exit 1
+          fi
 
-      - name: Verify Enzonic server identity & pre-deploy state via REST API (servers:read)
+      - name: Verify API scopes (GET /me) and Nebula Manager server identity (GET /servers)
         env:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
         run: python qa/enzonic_deploy.py verify
 
-      - name: Verify SSH known_hosts format & upload Nebula_manager.py + requirements.txt via SFTP
+      - name: Upload only Nebula_manager.py and requirements.txt via Enzonic File Upload API
         env:
-          ENZONIC_SFTP_HOST: ${{ secrets.ENZONIC_SFTP_HOST }}
-          ENZONIC_SFTP_PORT: ${{ secrets.ENZONIC_SFTP_PORT }}
-          ENZONIC_SFTP_USERNAME: ${{ secrets.ENZONIC_SFTP_USERNAME }}
-          ENZONIC_SFTP_PASSWORD: ${{ secrets.ENZONIC_SFTP_PASSWORD }}
-          ENZONIC_SFTP_REMOTE_PATH: ${{ secrets.ENZONIC_SFTP_REMOTE_PATH }}
-          ENZONIC_SFTP_HOST_KEY: ${{ secrets.ENZONIC_SFTP_HOST_KEY }}
-        run: |
-          pip install --quiet paramiko
-          python - << 'EOF'
-          import os, pathlib, posixpath
-          import paramiko
-
-          host = os.environ["ENZONIC_SFTP_HOST"].strip()
-          port = int((os.environ.get("ENZONIC_SFTP_PORT") or "2022").strip())
-          username = os.environ["ENZONIC_SFTP_USERNAME"].strip()
-          password = os.environ["ENZONIC_SFTP_PASSWORD"]
-          remote_dir = (os.environ.get("ENZONIC_SFTP_REMOTE_PATH") or "/").strip() or "/"
-          host_key_line = os.environ["ENZONIC_SFTP_HOST_KEY"].strip()
-
-          parts = host_key_line.split()
-          if len(parts) < 3 or parts[0].startswith("#"):
-              raise RuntimeError(
-                  "ENZONIC_SFTP_HOST_KEY must be in OpenSSH known_hosts format: "
-                  "'[host]:port key_type base64_key' (or 'host key_type base64_key' for port 22)."
-              )
-
-          kh_path = pathlib.Path.home() / ".ssh" / "enzonic_known_hosts"
-          kh_path.parent.mkdir(parents=True, exist_ok=True)
-          kh_path.write_text(host_key_line + "\n", encoding="utf-8")
-
-          # Upload ONLY production entry files; never touch moderation.sqlite3, .env, or persistent data.
-          files_to_deploy = ["Nebula_manager.py", "requirements.txt"]
-
-          ssh = paramiko.SSHClient()
-          ssh.load_host_keys(str(kh_path))
-          ssh.set_missing_host_key_policy(paramiko.RejectPolicy())
-          ssh.connect(hostname=host, port=port, username=username, password=password, timeout=20)
-          try:
-              sftp = ssh.open_sftp()
-              try:
-                  sftp.chdir(remote_dir)
-                  for fname in files_to_deploy:
-                      remote_target = posixpath.join(remote_dir, fname)
-                      local_size = os.path.getsize(fname)
-                      sftp.put(fname, remote_target)
-                      remote_stat = sftp.stat(remote_target)
-                      if remote_stat.st_size != local_size:
-                          raise RuntimeError(f"Size mismatch for {fname}: local={local_size} remote={remote_stat.st_size}")
-                      print(f"Verified upload: {fname} ({remote_stat.st_size} bytes)")
-              finally:
-                  sftp.close()
-          finally:
-              ssh.close()
-          EOF
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
+          ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
+        run: python qa/enzonic_deploy.py upload
 
       - name: Restart bot process & verify running state via Enzonic REST API (servers:power + servers:read)
         env:
