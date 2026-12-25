@@ -11701,6 +11701,15 @@ async def _run_ai_completion(
             request_kwargs.pop("tools", None)
             request_kwargs.pop("tool_choice", None)
             continue
+          lowered_bad = safe_details.casefold()
+          if "user location is not supported" in lowered_bad or "failed_precondition" in lowered_bad:
+            print(
+              f"[AI GEO RESTRICTION] status=400 model={model_name} endpoint={base_url or 'https://api.openai.com/v1/'} "
+              f"response={safe_details}"
+            )
+            raise AIUserFacingError(
+              "⚠️ Gemini AI is unavailable from the bot's current hosting region (HTTP 400: User location is not supported by Google Gemini)."
+            )
           print(
             f"[AI BAD REQUEST] status=400 model={model_name} endpoint={base_url or 'https://api.openai.com/v1/'} "
             f"tools_included={'tools' in request_kwargs} response={safe_details}"

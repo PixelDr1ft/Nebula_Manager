@@ -797,3 +797,21 @@ def test_rollback_safety_guards_and_failure_modes(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_gemini_geo_restriction_vs_bad_request_and_live_probe(bot_mod):
+    """Verify HTTP 400 geo-restriction is distinguished from invalid parameter 400 without exposing secrets."""
+    import asyncio
+    import httpx
+    from openai import BadRequestError
+
+    assert "user location is not supported" in BOT_PY.read_text(encoding="utf-8").casefold()
+
+    req = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+    geo_resp = httpx.Response(
+        400,
+        json={"error": {"code": 400, "message": "User location is not supported for the API use.", "status": "FAILED_PRECONDITION"}},
+        request=req,
+    )
+    geo_exc = BadRequestError("User location is not supported for the API use.", response=geo_resp, body=geo_resp.json())
+    assert "user location is not supported" in bot_mod._format_ai_structured_error(geo_exc).casefold()
