@@ -91,6 +91,7 @@ def _make_ctx(bot_mod, *, is_owner=False, is_admin=False, interaction=False):
     ctx.message.delete = AsyncMock()
     ctx.reply = AsyncMock()
     ctx.send = AsyncMock()
+    ctx.defer = AsyncMock()
     ctx.typing = channel.typing
     if interaction:
         inter = MagicMock()
@@ -345,3 +346,65 @@ def test_non_command_openai_integrations(bot_mod, monkeypatch):
     monkeypatch.setattr(bot_mod, "_get_ai_client", lambda k, b: (fake_client, (k, b)))
     with pytest.raises(bot_mod.AIUserFacingError):
         asyncio.run(bot_mod._run_ai_completion(ctx.guild, "help me organize this", allow_tools=True, ctx=ctx))
+
+
+def test_prefix_and_slash_hybrid_ai_commands_separately(bot_mod, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-openai-key")
+    monkeypatch.setattr(bot_mod, "_run_ai_completion", AsyncMock(return_value="Hybrid OpenAI OK"))
+
+    # $ai (prefix) vs /ai (slash)
+    p_ai = _make_ctx(bot_mod, interaction=False)
+    asyncio.run(bot_mod.ai_assistant.callback(p_ai, question="hello"))
+    assert p_ai.send.called or p_ai.reply.called
+
+    s_ai = _make_ctx(bot_mod, interaction=True)
+    asyncio.run(bot_mod.ai_assistant.callback(s_ai, question="hello"))
+    assert s_ai.defer.called or s_ai.interaction.response.defer.called
+
+    # $aistatus (prefix) vs /aistatus (slash)
+    p_st = _make_ctx(bot_mod, is_admin=True, interaction=False)
+    asyncio.run(bot_mod.ai_status.callback(p_st))
+    assert p_st.reply.called
+
+    s_st = _make_ctx(bot_mod, is_admin=True, interaction=True)
+    asyncio.run(bot_mod.ai_status.callback(s_st))
+    assert s_st.reply.called
+
+    # $aioff / $aion (prefix) vs /aioff / /aion (slash)
+    p_own = _make_ctx(bot_mod, is_owner=True, is_admin=True, interaction=False)
+    asyncio.run(bot_mod.ai_off.callback(p_own, target=None))
+    assert not bot_mod.ai_server_is_enabled(p_own.guild.id)
+
+    s_own = _make_ctx(bot_mod, is_owner=True, is_admin=True, interaction=True)
+    asyncio.run(bot_mod.ai_on.callback(s_own, target="all"))
+    assert bot_mod.ai_server_is_enabled(s_own.guild.id)
+
+
+def test_openai_missing_key_network_error_and_edge_inputs(bot_mod, monkeypatch):
+    from openai import APIConnectionError
+
+    # Missing both keys returns clean configuration guidance
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    ctx = _make_ctx(bot_mod)
+    msg = asyncio.run(bot_mod._run_ai_completion(ctx.guild, "hello", allow_tools=False))
+    assert "OPENAI_API_KEY" in msg
+
+    # Empty input returns prompt guidance
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-openai-key")
+    empty_msg = asyncio.run(bot_mod._run_ai_completion(ctx.guild, "   ", allow_tools=False))
+    assert "provide a question" in empty_msg.casefold()
+
+    # Network failure (APIConnectionError) retries and raises AIUserFacingError
+    monkeypatch.setattr(bot_mod.asyncio, "sleep", AsyncMock())
+    fake_client = MagicMock()
+    fake_client.chat.completions.create = AsyncMock(side_effect=APIConnectionError(request=MagicMock()))
+    monkeypatch.setattr(bot_mod, "_get_ai_client", lambda k, b: (fake_client, (k, b)))
+    with pytest.raises(bot_mod.AIUserFacingError):
+        asyncio.run(bot_mod._run_ai_completion(ctx.guild, "hello", allow_tools=False))
+
+    # Long response (>5500 chars) is safely bounded
+    fake_client.chat.completions.create = AsyncMock(return_value=_completion_response("X" * 7000))
+    long_reply = asyncio.run(bot_mod._run_ai_completion(ctx.guild, "long", allow_tools=False))
+    assert len(long_reply) == 5500
