@@ -9,7 +9,7 @@
 # 4. Invite the bot with Manage Roles, Manage Channels, Manage Messages,
 #  Moderate Members, Kick Members, Ban Members, View Audit Log as needed.
 #
-# Run: python bot.py
+# Run: python Nebula_manager.py
 
 import os
 import ast

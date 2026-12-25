@@ -3,7 +3,7 @@
 ## 1. Branch & Safety Model
 - **`main`:** Protected working branch. Never modified automatically by the AI repair workflow.
 - **`qa`:** Autonomous QA & repair branch. All automated QA runs, repair commits (`[ai-repair]`), and artifacts happen here while your PC is closed.
-- **Strict Command Approval Policy (`qa/check_approval_policy.py`):** Compares `bot.py` against `qa/baseline_inventory.json` (209 commands, aliases, params, permissions, 69 SQLite tables). Any unapproved command or schema modification immediately fails CI and blocks AI repair commits.
+- **Strict Command Approval Policy (`qa/check_approval_policy.py`):** Compares `Nebula_manager.py` against `qa/baseline_inventory.json` (236 command entries, aliases, params, permissions, 69 SQLite tables). Any unapproved command or schema modification immediately fails CI and blocks AI repair commits.
 
 ## 2. Configure GitHub Actions Secrets
 In GitHub -> **PixelDr1ft/Nebula-Manager-test** -> **Settings -> Secrets and variables -> Actions -> New repository secret**:

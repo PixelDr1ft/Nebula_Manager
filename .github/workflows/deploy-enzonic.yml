@@ -3,8 +3,16 @@ name: Deploy Nebula Manager to Enzonic
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: "Operation mode: verify_only (read-only API check) or deploy (upload + restart)"
+        required: true
+        default: "verify_only"
+        type: choice
+        options:
+          - verify_only
+          - deploy
       confirm_deploy:
-        description: "Type DEPLOY to confirm deploying bot.py and requirements.txt to Enzonic"
+        description: "Type VERIFY for verify_only mode, or DEPLOY for full deployment"
         required: true
         default: ""
         type: string
@@ -16,10 +24,18 @@ jobs:
   pre-deploy-checks:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify manual confirmation input
+      - name: Verify manual confirmation input matches selected mode
         run: |
-          if [ "${{ github.event.inputs.confirm_deploy }}" != "DEPLOY" ]; then
-            echo "Deployment aborted: confirm_deploy must equal DEPLOY."
+          MODE="${{ github.event.inputs.mode }}"
+          CONFIRM="${{ github.event.inputs.confirm_deploy }}"
+          if [ "$MODE" = "verify_only" ] && [ "$CONFIRM" != "VERIFY" ]; then
+            echo "Verification aborted: confirm_deploy must equal VERIFY for verify_only mode."
+            exit 1
+          elif [ "$MODE" = "deploy" ] && [ "$CONFIRM" != "DEPLOY" ]; then
+            echo "Deployment aborted: confirm_deploy must equal DEPLOY for deploy mode."
+            exit 1
+          elif [ "$MODE" != "verify_only" ] && [ "$MODE" != "deploy" ]; then
+            echo "Invalid mode: $MODE"
             exit 1
           fi
 
@@ -31,18 +47,18 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install dependencies and verify bot
+      - name: Install dependencies and verify Nebula_manager.py
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          python -m py_compile bot.py
+          python -m py_compile Nebula_manager.py
           python qa/check_approval_policy.py
           python -m pytest tests -q
 
-  deploy-enzonic:
+  verify-enzonic:
     needs: pre-deploy-checks
+    if: github.ref == 'refs/heads/main' && github.event.inputs.mode == 'verify_only' && github.event.inputs.confirm_deploy == 'VERIFY'
     runs-on: ubuntu-latest
-    # Manual approval gate: configure "production" environment with Required Reviewers in GitHub Settings -> Environments.
     environment: production
     steps:
       - name: Checkout repository
@@ -53,55 +69,58 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate SFTP secrets without exposing values
+      - name: Validate Enzonic API secret presence without exposing values
         env:
-          ENZONIC_SFTP_HOST: ${{ secrets.ENZONIC_SFTP_HOST }}
-          ENZONIC_SFTP_PORT: ${{ secrets.ENZONIC_SFTP_PORT }}
-          ENZONIC_SFTP_USERNAME: ${{ secrets.ENZONIC_SFTP_USERNAME }}
-          ENZONIC_SFTP_PASSWORD: ${{ secrets.ENZONIC_SFTP_PASSWORD }}
-          ENZONIC_SFTP_REMOTE_PATH: ${{ secrets.ENZONIC_SFTP_REMOTE_PATH }}
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
         run: |
-          for var in ENZONIC_SFTP_HOST ENZONIC_SFTP_USERNAME ENZONIC_SFTP_PASSWORD; do
-            if [ -z "${!var}" ]; then
-              echo "Missing required GitHub Secret: $var"
-              exit 1
-            fi
-          done
+          if [ -z "$ENZONIC_API_KEY" ]; then
+            echo "Missing required GitHub Secret: ENZONIC_API_KEY"
+            exit 1
+          fi
 
-      - name: Upload only bot.py and requirements.txt via SFTP (never overwrite moderation.sqlite3)
+      - name: Read-only Enzonic API authentication & server access check (no upload, no restart)
         env:
-          ENZONIC_SFTP_HOST: ${{ secrets.ENZONIC_SFTP_HOST }}
-          ENZONIC_SFTP_PORT: ${{ secrets.ENZONIC_SFTP_PORT }}
-          ENZONIC_SFTP_USERNAME: ${{ secrets.ENZONIC_SFTP_USERNAME }}
-          ENZONIC_SFTP_PASSWORD: ${{ secrets.ENZONIC_SFTP_PASSWORD }}
-          ENZONIC_SFTP_REMOTE_PATH: ${{ secrets.ENZONIC_SFTP_REMOTE_PATH }}
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
+          ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
+        run: python qa/enzonic_deploy.py verify
+
+  deploy-enzonic:
+    needs: pre-deploy-checks
+    if: github.ref == 'refs/heads/main' && github.event.inputs.mode == 'deploy' && github.event.inputs.confirm_deploy == 'DEPLOY'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate Enzonic API secrets without exposing values
+        env:
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
         run: |
-          pip install --quiet paramiko
-          python - << 'EOF'
-          import os, posixpath
-          import paramiko
+          if [ -z "$ENZONIC_API_KEY" ]; then
+            echo "Missing required GitHub Secret: ENZONIC_API_KEY"
+            exit 1
+          fi
 
-          host = os.environ["ENZONIC_SFTP_HOST"].strip()
-          port = int((os.environ.get("ENZONIC_SFTP_PORT") or "2022").strip())
-          username = os.environ["ENZONIC_SFTP_USERNAME"].strip()
-          password = os.environ["ENZONIC_SFTP_PASSWORD"]
-          remote_dir = (os.environ.get("ENZONIC_SFTP_REMOTE_PATH") or "/").strip() or "/"
+      - name: Verify Nebula Manager server identity (GET /api/client/servers/{server})
+        env:
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
+          ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
+        run: python qa/enzonic_deploy.py verify
 
-          # Upload ONLY production entry files; never touch moderation.sqlite3, .env, or live data.
-          files_to_deploy = ["bot.py", "requirements.txt"]
+      - name: Upload only Nebula_manager.py and requirements.txt via Enzonic Customer API
+        env:
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
+          ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
+        run: python qa/enzonic_deploy.py upload
 
-          transport = paramiko.Transport((host, port))
-          try:
-              transport.connect(username=username, password=password)
-              sftp = paramiko.SFTPClient.from_transport(transport)
-              try:
-                  sftp.chdir(remote_dir)
-                  for fname in files_to_deploy:
-                      remote_target = posixpath.join(remote_dir, fname)
-                      sftp.put(fname, remote_target)
-                      print(f"Uploaded {fname} -> {remote_target}")
-              finally:
-                  sftp.close()
-          finally:
-              transport.close()
-          EOF
+      - name: Restart bot process & verify running state via Enzonic Customer API
+        env:
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
+          ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
+        run: python qa/enzonic_deploy.py restart

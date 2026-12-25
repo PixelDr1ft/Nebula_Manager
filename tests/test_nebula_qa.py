@@ -22,7 +22,7 @@ from discord.ext import commands
 import pytest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-BOT_PY = REPO_ROOT / "bot.py"
+BOT_PY = REPO_ROOT / "Nebula_manager.py"
 BASELINE_JSON = REPO_ROOT / "qa" / "baseline_inventory.json"
 
 sys.path.insert(0, str(REPO_ROOT / "qa"))
@@ -31,7 +31,7 @@ from check_approval_policy import verify_against_baseline  # noqa: E402
 
 @pytest.fixture(scope="module")
 def bot_mod(tmp_path_factory):
-    """Import bot.py against an isolated temporary SQLite database (never touches production DB)."""
+    """Import Nebula_manager.py against an isolated temporary SQLite database (never touches production DB)."""
     tmp_dir = tmp_path_factory.mktemp("nebula_qa_db")
     tmp_db = tmp_dir / "moderation.sqlite3"
     tmp_db.touch()
@@ -161,7 +161,7 @@ def test_no_hardcoded_secrets_in_repository():
 def test_bot_gemini_model_is_current(bot_mod):
     assert bot_mod.GEMINI_OPENAI_BASE_URL == "https://generativelanguage.googleapis.com/v1beta/openai/"
     assert bot_mod.PREFERRED_GEMINI_MODEL == "gemini-3.5-flash-lite", (
-        f"bot.py:10504 PREFERRED_GEMINI_MODEL={bot_mod.PREFERRED_GEMINI_MODEL!r} "
+        f"Nebula_manager.py:10511 PREFERRED_GEMINI_MODEL={bot_mod.PREFERRED_GEMINI_MODEL!r} "
         "(expected 'gemini-3.5-flash-lite')"
     )
 
@@ -176,7 +176,7 @@ def test_ai_repair_rollback_and_policy_guard(tmp_path):
     # 2. Verify rollback guard detects command removal & syntax errors in an isolated copy
     import py_compile
 
-    copy_bot = tmp_path / "bot.py"
+    copy_bot = tmp_path / "Nebula_manager.py"
     original = BOT_PY.read_text(encoding="utf-8")
     mutated = original.replace("async def help(", "async def help_renamed(", 1)
     assert mutated != original
@@ -332,3 +332,85 @@ def test_gemini_timeout_and_malformed_response_handling(bot_mod):
             )
         )
     assert "Timed out" in str(exc_info.value)
+
+
+def test_enzonic_deploy_workflow_and_rest_contract():
+    """Verify Enzonic deploy workflow and qa/enzonic_deploy.py use verified panel.enzonic.com/api/client endpoints."""
+    from unittest.mock import patch
+
+    wf = (REPO_ROOT / ".github" / "workflows" / "deploy-enzonic.yml").read_text(encoding="utf-8")
+    assert "if: github.ref == 'refs/heads/main' && github.event.inputs.mode == 'verify_only' && github.event.inputs.confirm_deploy == 'VERIFY'" in wf
+    assert "if: github.ref == 'refs/heads/main' && github.event.inputs.mode == 'deploy' && github.event.inputs.confirm_deploy == 'DEPLOY'" in wf
+    assert "environment: production" in wf
+    assert "python qa/enzonic_deploy.py verify" in wf
+    assert "python qa/enzonic_deploy.py upload" in wf
+    assert "python qa/enzonic_deploy.py restart" in wf
+    assert "paramiko" not in wf
+
+    sys.path.insert(0, str(REPO_ROOT / "qa"))
+    import enzonic_deploy
+
+    assert enzonic_deploy.ENZONIC_CLIENT_API_BASE == "https://panel.enzonic.com/api/client"
+    assert enzonic_deploy.FILES_TO_DEPLOY == ("Nebula_manager.py", "requirements.txt")
+    srv_id = "7fd8fbe4"
+
+    # 1. Discover/verify customer server ID & attributes.current_state
+    with patch.object(
+        enzonic_deploy,
+        "_api_request",
+        side_effect=[
+            (200, {"data": [{"object": "server", "attributes": {"identifier": srv_id, "name": "Nebula manager"}}]}),
+            (200, {"object": "server", "attributes": {"identifier": srv_id, "name": "Nebula manager"}}),
+            (200, {"object": "stats", "attributes": {"current_state": "running"}}),
+        ],
+    ):
+        rid, name, state = enzonic_deploy.resolve_and_verify_server("hydro_test_k", "")
+        assert rid == srv_id
+        assert name == "Nebula manager"
+        assert state == "running"
+
+    # 2. Wrong server identity or invalid ID rejected
+    with pytest.raises(RuntimeError, match="Invalid Enzonic customer server ID"):
+        enzonic_deploy.resolve_and_verify_server("hydro_test_k", "bad id!")
+
+    with patch.object(enzonic_deploy, "_api_request", return_value=(200, {"attributes": {"name": "Other Bot"}})):
+        with pytest.raises(RuntimeError, match="does not match Nebula Manager"):
+            enzonic_deploy.resolve_and_verify_server("hydro_test_k", srv_id)
+
+    # 3. Upload ONLY Nebula_manager.py & requirements.txt and verify remote sizes
+    nb_size = (REPO_ROOT / "Nebula_manager.py").stat().st_size
+    req_size = (REPO_ROOT / "requirements.txt").stat().st_size
+    with patch.object(
+        enzonic_deploy,
+        "_api_request",
+        side_effect=[
+            (204, {}),
+            (204, {}),
+            (
+                200,
+                {
+                    "data": [
+                        {"attributes": {"name": "Nebula_manager.py", "is_file": True, "size": nb_size}},
+                        {"attributes": {"name": "requirements.txt", "is_file": True, "size": req_size}},
+                    ]
+                },
+            ),
+        ],
+    ):
+        verified = enzonic_deploy.upload_release_files("hydro_test_k", srv_id)
+        assert verified == {"Nebula_manager.py": nb_size, "requirements.txt": req_size}
+
+    # 4. Restart sends {"signal": "restart"} and polls attributes.current_state until running
+    with patch.object(
+        enzonic_deploy,
+        "_api_request",
+        side_effect=[
+            (204, {}),
+            (200, {"attributes": {"current_state": "starting"}}),
+            (200, {"attributes": {"current_state": "running"}}),
+        ],
+    ):
+        assert enzonic_deploy.restart_and_wait("hydro_test_k", srv_id, max_polls=3, poll_interval=0) == "running"
+
+    # 5. Secret redaction
+    assert "hydro_secret_123" not in enzonic_deploy._sanitize("failed with hydro_secret_123", "hydro_secret_123")

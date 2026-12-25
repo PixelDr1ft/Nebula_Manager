@@ -35,7 +35,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Validate Python syntax
-        run: python -m py_compile bot.py qa/*.py tests/*.py
+        run: python -m py_compile Nebula_manager.py qa/*.py tests/*.py
 
       - name: Verify strict command approval policy
         run: python qa/check_approval_policy.py

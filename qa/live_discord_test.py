@@ -24,7 +24,7 @@ from discord.ext import commands
 from discord.ext.commands.view import StringView
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-BOT_PY = REPO_ROOT / "bot.py"
+BOT_PY = REPO_ROOT / "Nebula_manager.py"
 REPORT_DIR = REPO_ROOT / "qa_reports"
 REPORT_DIR.mkdir(exist_ok=True)
 
@@ -557,7 +557,7 @@ async def _run_live_suite() -> dict:
                 })
 
         # Isolated QA Owner Fixture: temporarily bind MAIN_OWNER_ROLE_ID on in-memory test module to staff_role
-        # (never modifies bot.py or production ownership) so owner-restricted commands run live in QA server.
+        # (never modifies Nebula_manager.py or production ownership) so owner-restricted commands run live in QA server.
         orig_owner_role_id = getattr(bot_mod, "MAIN_OWNER_ROLE_ID", None)
         await me.add_roles(staff_role, reason="Isolated QA owner fixture for Round 6")
         bot_mod.MAIN_OWNER_ROLE_ID = staff_role.id
