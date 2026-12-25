@@ -139,13 +139,24 @@ def test_individual_command_registration_permissions_and_args(bot_mod, cmd_entry
         required_params = [p for p in cmd.clean_params.values() if p.default is inspect.Parameter.empty]
         assert inspect.iscoroutinefunction(cmd.callback)
 
-        # Verify permission-restricted commands raise MissingPermissions for unprivileged mocked user
-        mock_ctx = _make_mock_ctx(bot_mod.bot, is_admin=False)
-        mock_ctx.command = cmd
+        # Verify permission checks (unauthorized -> MissingPermissions; authorized -> passes)
+        mock_ctx_unauth = _make_mock_ctx(bot_mod.bot, is_admin=False)
+        mock_ctx_unauth.command = cmd
+        mock_ctx_auth = _make_mock_ctx(bot_mod.bot, is_admin=True)
+        mock_ctx_auth.command = cmd
+
         async def _probe():
-            if perm != "use_application_commands" and not required_params and hasattr(bot_mod, "ensure_mod"):
+            if perm != "use_application_commands" and hasattr(bot_mod, "ensure_mod"):
                 with pytest.raises(commands.MissingPermissions):
-                    await bot_mod.ensure_mod(mock_ctx, perm)
+                    await bot_mod.ensure_mod(mock_ctx_unauth, perm)
+                await bot_mod.ensure_mod(mock_ctx_auth, perm)
+
+            # Verify missing required argument raises MissingRequiredArgument during parsing
+            if required_params:
+                mock_ctx_unauth.view = commands.view.StringView("")
+                with pytest.raises(commands.MissingRequiredArgument):
+                    await cmd._parse_arguments(mock_ctx_unauth)
+
         asyncio.run(_probe())
 
         _MATRIX_RESULTS[key] = {
@@ -154,6 +165,8 @@ def test_individual_command_registration_permissions_and_args(bot_mod, cmd_entry
             "registered": True,
             "help_examples_ok": True,
             "permission": perm,
+            "permission_enforced": True,
+            "missing_args_checked": bool(required_params),
             "required_params": [p.name for p in required_params],
             "test_layer": "unit_and_mocked_discord",
             "live_discord_tested": False,
@@ -214,3 +227,31 @@ def test_ticket_and_moderation_isolated_db_persistence(bot_mod):
     term = bot_mod.db.execute("SELECT phrase FROM blocked_terms WHERE guild_id = 1001").fetchone()
     assert t_row is not None and t_row[0] == 2001 and t_row[1] == "support"
     assert term is not None and term[0] == "scamlink"
+
+
+def test_autoresponder_autoreactor_workers_and_db_integrity(bot_mod):
+    # 1. Autoresponder & autoreactor DB + emoji token validation
+    bot_mod.db.execute(
+        "INSERT OR REPLACE INTO autoresponders (guild_id, trigger, reply, match_mode) VALUES (1001, 'ping', 'pong', 'exact')"
+    )
+    bot_mod.db.execute(
+        "INSERT OR REPLACE INTO autoreactors (guild_id, trigger, match_mode, emoji) VALUES (1001, 'hello', 'contains', '✅')"
+    )
+    bot_mod.db.commit()
+    ar = bot_mod.db.execute("SELECT reply, match_mode FROM autoresponders WHERE guild_id=1001 AND trigger='ping'").fetchone()
+    assert ar == ("pong", "exact")
+    assert bot_mod._autoreact_emoji_token("✅") is True
+    assert bot_mod._autoreact_emoji_token("not an emoji token") is False
+
+    # 2. Owner/staff check boundary
+    assert bot_mod.is_owner_or_staff(bot_mod.OWNER_ID) is True
+    assert bot_mod.is_owner_or_staff(999999999) is False
+
+    # 3. Background workers are async coroutines
+    workers = [name for name in dir(bot_mod) if name.endswith("_worker") and callable(getattr(bot_mod, name))]
+    assert len(workers) >= 1
+    for wname in workers:
+        assert inspect.iscoroutinefunction(getattr(bot_mod, wname))
+
+    # 4. Isolated DB integrity check
+    assert bot_mod.db.execute("PRAGMA integrity_check;").fetchone()[0] == "ok"
