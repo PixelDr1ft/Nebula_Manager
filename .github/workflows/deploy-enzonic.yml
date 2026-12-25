@@ -1,0 +1,107 @@
+name: Deploy Nebula Manager to Enzonic
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_deploy:
+        description: "Type DEPLOY to confirm deploying bot.py and requirements.txt to Enzonic"
+        required: true
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  pre-deploy-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify manual confirmation input
+        run: |
+          if [ "${{ github.event.inputs.confirm_deploy }}" != "DEPLOY" ]; then
+            echo "Deployment aborted: confirm_deploy must equal DEPLOY."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies and verify bot
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m py_compile bot.py
+          python qa/check_approval_policy.py
+          python -m pytest tests -q
+
+  deploy-enzonic:
+    needs: pre-deploy-checks
+    runs-on: ubuntu-latest
+    # Manual approval gate: configure "production" environment with Required Reviewers in GitHub Settings -> Environments.
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate SFTP secrets without exposing values
+        env:
+          ENZONIC_SFTP_HOST: ${{ secrets.ENZONIC_SFTP_HOST }}
+          ENZONIC_SFTP_PORT: ${{ secrets.ENZONIC_SFTP_PORT }}
+          ENZONIC_SFTP_USERNAME: ${{ secrets.ENZONIC_SFTP_USERNAME }}
+          ENZONIC_SFTP_PASSWORD: ${{ secrets.ENZONIC_SFTP_PASSWORD }}
+          ENZONIC_SFTP_REMOTE_PATH: ${{ secrets.ENZONIC_SFTP_REMOTE_PATH }}
+        run: |
+          for var in ENZONIC_SFTP_HOST ENZONIC_SFTP_USERNAME ENZONIC_SFTP_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              echo "Missing required GitHub Secret: $var"
+              exit 1
+            fi
+          done
+
+      - name: Upload only bot.py and requirements.txt via SFTP (never overwrite moderation.sqlite3)
+        env:
+          ENZONIC_SFTP_HOST: ${{ secrets.ENZONIC_SFTP_HOST }}
+          ENZONIC_SFTP_PORT: ${{ secrets.ENZONIC_SFTP_PORT }}
+          ENZONIC_SFTP_USERNAME: ${{ secrets.ENZONIC_SFTP_USERNAME }}
+          ENZONIC_SFTP_PASSWORD: ${{ secrets.ENZONIC_SFTP_PASSWORD }}
+          ENZONIC_SFTP_REMOTE_PATH: ${{ secrets.ENZONIC_SFTP_REMOTE_PATH }}
+        run: |
+          pip install --quiet paramiko
+          python - << 'EOF'
+          import os, posixpath
+          import paramiko
+
+          host = os.environ["ENZONIC_SFTP_HOST"].strip()
+          port = int((os.environ.get("ENZONIC_SFTP_PORT") or "2022").strip())
+          username = os.environ["ENZONIC_SFTP_USERNAME"].strip()
+          password = os.environ["ENZONIC_SFTP_PASSWORD"]
+          remote_dir = (os.environ.get("ENZONIC_SFTP_REMOTE_PATH") or "/").strip() or "/"
+
+          # Upload ONLY production entry files; never touch moderation.sqlite3, .env, or live data.
+          files_to_deploy = ["bot.py", "requirements.txt"]
+
+          transport = paramiko.Transport((host, port))
+          try:
+              transport.connect(username=username, password=password)
+              sftp = paramiko.SFTPClient.from_transport(transport)
+              try:
+                  sftp.chdir(remote_dir)
+                  for fname in files_to_deploy:
+                      remote_target = posixpath.join(remote_dir, fname)
+                      sftp.put(fname, remote_target)
+                      print(f"Uploaded {fname} -> {remote_target}")
+              finally:
+                  sftp.close()
+          finally:
+              transport.close()
+          EOF
