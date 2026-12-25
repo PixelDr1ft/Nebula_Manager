@@ -339,9 +339,9 @@ def test_enzonic_deploy_workflow_and_rest_contract():
     from unittest.mock import patch
 
     wf = (REPO_ROOT / ".github" / "workflows" / "deploy-enzonic.yml").read_text(encoding="utf-8")
-    assert "if: github.ref == 'refs/heads/main'" in wf
+    assert "if: github.ref == 'refs/heads/main' && github.event.inputs.mode == 'verify_only' && github.event.inputs.confirm_deploy == 'VERIFY'" in wf
+    assert "if: github.ref == 'refs/heads/main' && github.event.inputs.mode == 'deploy' && github.event.inputs.confirm_deploy == 'DEPLOY'" in wf
     assert "environment: production" in wf
-    assert 'confirm_deploy }}" != "DEPLOY"' in wf
     assert "python qa/enzonic_deploy.py verify" in wf
     assert "python qa/enzonic_deploy.py upload" in wf
     assert "python qa/enzonic_deploy.py restart" in wf
