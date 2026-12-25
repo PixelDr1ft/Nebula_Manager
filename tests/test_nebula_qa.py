@@ -414,3 +414,180 @@ def test_enzonic_deploy_workflow_and_rest_contract():
 
     # 5. Secret redaction
     assert "hydro_secret_123" not in enzonic_deploy._sanitize("failed with hydro_secret_123", "hydro_secret_123")
+
+
+def test_backup_and_restore_end_to_end(tmp_path):
+    """Automate atomic backup + SHA-256/integrity verification + verified restore on isolated temp files."""
+    import sqlite3
+
+    sys.path.insert(0, str(REPO_ROOT / "qa"))
+    import backup_restore
+
+    src_dir = tmp_path / "live"
+    src_dir.mkdir()
+    bot_bytes = (REPO_ROOT / "Nebula_manager.py").read_bytes()[:4096]
+    (src_dir / "Nebula_manager.py").write_bytes(bot_bytes)
+
+    db_path = src_dir / "moderation.sqlite3"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("CREATE TABLE warnings (id INTEGER PRIMARY KEY, user_id TEXT, reason TEXT)")
+    conn.execute("INSERT INTO warnings (user_id, reason) VALUES ('12345', 'test_backup')")
+    conn.commit()
+    conn.close()
+
+    backup_dir = backup_restore.create_local_backup(source_dir=src_dir, backup_root=tmp_path / ".backups")
+    manifest = backup_restore.verify_backup(backup_dir)
+    assert manifest["files"]["moderation.sqlite3"]["sqlite_integrity"] == "ok"
+
+    # Simulate broken update & corrupted DB in an isolated target directory
+    target_dir = tmp_path / "restored"
+    target_dir.mkdir()
+    (target_dir / "Nebula_manager.py").write_bytes(b"broken")
+    (target_dir / "moderation.sqlite3").write_bytes(b"corrupted")
+
+    restored = backup_restore.restore_local_backup(
+        backup_dir, target_dir, restore_bot=True, restore_db=True
+    )
+    assert restored == ["Nebula_manager.py", "moderation.sqlite3"]
+    assert (target_dir / "Nebula_manager.py").read_bytes() == bot_bytes
+
+    rconn = sqlite3.connect(str(target_dir / "moderation.sqlite3"))
+    try:
+        assert rconn.execute("PRAGMA integrity_check;").fetchone()[0] == "ok"
+        assert rconn.execute("SELECT user_id, reason FROM warnings").fetchone() == ("12345", "test_backup")
+    finally:
+        rconn.close()
+
+
+def test_enzonic_http_upload_restart_and_backup_nonprod_server(tmp_path, monkeypatch):
+    """Exercise real urllib HTTP transport against a local non-production Enzonic API test server."""
+    import http.server
+    import json
+    import sqlite3
+    import threading
+    import urllib.parse
+
+    sys.path.insert(0, str(REPO_ROOT / "qa"))
+    import backup_restore
+    import enzonic_deploy
+
+    srv_id = "7fd8fbe4"
+    db_file = tmp_path / "remote_moderation.sqlite3"
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT)")
+    conn.execute("INSERT INTO meta VALUES ('env', 'nonprod')")
+    conn.commit()
+    conn.close()
+
+    container_files: dict[str, bytes] = {
+        "/Nebula_manager.py": b"# previous bot\n",
+        "/requirements.txt": b"discord.py>=2.3.2\n",
+        "/moderation.sqlite3": db_file.read_bytes(),
+        "/.env": b"DISCORD_TOKEN=do_not_overwrite\n",
+    }
+    state = {
+        "files_written": [],
+        "power_signals": [],
+        "resource_polls": 0,
+        "user_agents": [],
+    }
+
+    class NonProdEnzonicHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def _send_json(self, code: int, payload: dict):
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            state["user_agents"].append(self.headers.get("User-Agent"))
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            if parsed.path == "/dl":
+                fpath = (qs.get("file") or [""])[0]
+                raw = container_files[fpath]
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            if self.headers.get("Authorization") != "Bearer hydro_nonprod_key":
+                self._send_json(401, {"errors": [{"status": "401"}]})
+                return
+            if parsed.path == f"/api/client/servers/{srv_id}":
+                self._send_json(200, {"object": "server", "attributes": {"identifier": srv_id, "name": "Nebula manager"}})
+            elif parsed.path == f"/api/client/servers/{srv_id}/resources":
+                state["resource_polls"] += 1
+                cur = "starting" if state["resource_polls"] == 2 else "running"
+                self._send_json(200, {"object": "stats", "attributes": {"current_state": cur}})
+            elif parsed.path == f"/api/client/servers/{srv_id}/files/list":
+                data = [
+                    {"attributes": {"name": k.lstrip("/"), "is_file": True, "size": len(v)}}
+                    for k, v in container_files.items()
+                ]
+                self._send_json(200, {"object": "list", "data": data})
+            elif parsed.path == f"/api/client/servers/{srv_id}/files/download":
+                fpath = (qs.get("file") or [""])[0]
+                q = urllib.parse.urlencode({"file": fpath})
+                self._send_json(200, {"object": "signed_url", "attributes": {"url": f"http://127.0.0.1:{server.server_port}/dl?{q}"}})
+            else:
+                self._send_json(404, {"error": "not found"})
+
+        def do_POST(self):
+            state["user_agents"].append(self.headers.get("User-Agent"))
+            if self.headers.get("Authorization") != "Bearer hydro_nonprod_key":
+                self._send_json(401, {"errors": [{"status": "401"}]})
+                return
+            length = int(self.headers.get("Content-Length") or "0")
+            body = self.rfile.read(length)
+            parsed = urllib.parse.urlparse(self.path)
+            qs = urllib.parse.parse_qs(parsed.query)
+            if parsed.path == f"/api/client/servers/{srv_id}/files/write":
+                fpath = (qs.get("file") or [""])[0]
+                state["files_written"].append(fpath)
+                container_files[fpath] = body
+                self.send_response(204)
+                self.end_headers()
+            elif parsed.path == f"/api/client/servers/{srv_id}/power":
+                state["power_signals"].append(json.loads(body.decode("utf-8")))
+                self.send_response(204)
+                self.end_headers()
+            else:
+                self._send_json(404, {"error": "not found"})
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), NonProdEnzonicHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+        monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+        monkeypatch.setenv("ENZONIC_API_BASE", f"http://127.0.0.1:{server.server_port}/api/client")
+        monkeypatch.setenv("ENZONIC_API_KEY", "hydro_nonprod_key")
+        monkeypatch.setenv("ENZONIC_SERVER_ID", srv_id)
+        monkeypatch.chdir(REPO_ROOT)
+
+        # 1. Pre-deploy remote backup
+        bdir = backup_restore.backup_enzonic_remote("hydro_nonprod_key", srv_id, backup_root=tmp_path / ".backups")
+        backup_restore.verify_backup(bdir)
+
+        # 2. Verify, Upload, Restart via real HTTP
+        assert enzonic_deploy.main(["verify"]) == 0
+        assert enzonic_deploy.main(["upload"]) == 0
+        assert state["files_written"] == ["/Nebula_manager.py", "/requirements.txt"]
+        assert container_files["/Nebula_manager.py"] == (REPO_ROOT / "Nebula_manager.py").read_bytes()
+        assert container_files["/requirements.txt"] == (REPO_ROOT / "requirements.txt").read_bytes()
+        assert container_files["/moderation.sqlite3"] == db_file.read_bytes()
+        assert container_files["/.env"] == b"DISCORD_TOKEN=do_not_overwrite\n"
+
+        # 3. Restart & post-startup health polling
+        assert enzonic_deploy.restart_and_wait("hydro_nonprod_key", srv_id, max_polls=3, poll_interval=0) == "running"
+        assert state["power_signals"] == [{"signal": "restart"}]
+        assert all(ua == "NebulaManager-Deploy/1.0" for ua in state["user_agents"])
+    finally:
+        server.shutdown()
+        server.server_close()

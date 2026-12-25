@@ -113,6 +113,12 @@ jobs:
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
         run: python qa/enzonic_deploy.py verify
 
+      - name: Automated pre-deploy backup of live Nebula_manager.py & moderation.sqlite3
+        env:
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
+          ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
+        run: python qa/backup_restore.py remote-backup
+
       - name: Upload only Nebula_manager.py and requirements.txt via Enzonic Customer API
         env:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
