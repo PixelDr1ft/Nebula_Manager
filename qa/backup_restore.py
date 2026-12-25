@@ -167,18 +167,12 @@ def restore_local_backup(
 
 
 def _download_remote_bytes(api_key: str, server_id: str, remote_path: str) -> bytes:
-    _, dl = enzonic_deploy._api_request(
-        "POST",
-        f"/servers/{server_id}/files/download-url",
-        api_key,
-        json_body={"file": remote_path},
-    )
-    data = dl.get("data") if isinstance(dl, dict) else None
-    url = str((data or {}).get("url") or "").strip()
-    method = str((data or {}).get("method") or "GET").strip().upper()
+    query = urllib.parse.urlencode({"file": remote_path})
+    _, dl = enzonic_deploy._api_request("GET", f"/servers/{server_id}/files/download?{query}", api_key)
+    url = str(((dl or {}).get("attributes") or {}).get("url") or "").strip()
     if not url:
-        raise RuntimeError(f"Enzonic download-url response missing data.url for {remote_path}")
-    req = urllib.request.Request(url, headers={"User-Agent": "NebulaManager-Deploy/1.0"}, method=method)
+        raise RuntimeError(f"Enzonic download response missing attributes.url for {remote_path}")
+    req = urllib.request.Request(url, headers={"User-Agent": "NebulaManager-Deploy/1.0"})
     with urllib.request.urlopen(req, timeout=60.0) as resp:
         return resp.read()
 
@@ -193,13 +187,7 @@ def _ensure_remote_backup_dirs(api_key: str, server_id: str, remote_tag: str) ->
 
 def _write_remote_file(api_key: str, server_id: str, remote_dir: str, fname: str, payload: bytes) -> None:
     remote_path = f"{remote_dir.rstrip('/')}/{fname}" if remote_dir != "/" else f"/{fname}"
-    if not fname.endswith(".sqlite3") and len(payload) <= enzonic_deploy.MAX_TEXT_CONTENT_BYTES:
-        try:
-            enzonic_deploy.write_text_file(api_key, server_id, remote_path, payload.decode("utf-8"))
-            return
-        except UnicodeDecodeError:
-            pass
-    enzonic_deploy.upload_binary_via_url(api_key, server_id, remote_dir, fname, payload)
+    enzonic_deploy.write_raw_file(api_key, server_id, remote_path, payload)
 
 
 def backup_enzonic_remote(
