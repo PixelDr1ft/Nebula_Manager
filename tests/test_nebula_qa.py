@@ -22,7 +22,7 @@ from discord.ext import commands
 import pytest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-BOT_PY = REPO_ROOT / "bot.py"
+BOT_PY = REPO_ROOT / "Nebula_manager.py"
 BASELINE_JSON = REPO_ROOT / "qa" / "baseline_inventory.json"
 
 sys.path.insert(0, str(REPO_ROOT / "qa"))
@@ -161,7 +161,7 @@ def test_no_hardcoded_secrets_in_repository():
 def test_bot_gemini_model_is_current(bot_mod):
     assert bot_mod.GEMINI_OPENAI_BASE_URL == "https://generativelanguage.googleapis.com/v1beta/openai/"
     assert bot_mod.PREFERRED_GEMINI_MODEL == "gemini-3.5-flash-lite", (
-        f"bot.py:10504 PREFERRED_GEMINI_MODEL={bot_mod.PREFERRED_GEMINI_MODEL!r} "
+        f"Nebula_manager.py:10511 PREFERRED_GEMINI_MODEL={bot_mod.PREFERRED_GEMINI_MODEL!r} "
         "(expected 'gemini-3.5-flash-lite')"
     )
 
@@ -176,7 +176,7 @@ def test_ai_repair_rollback_and_policy_guard(tmp_path):
     # 2. Verify rollback guard detects command removal & syntax errors in an isolated copy
     import py_compile
 
-    copy_bot = tmp_path / "bot.py"
+    copy_bot = tmp_path / "Nebula_manager.py"
     original = BOT_PY.read_text(encoding="utf-8")
     mutated = original.replace("async def help(", "async def help_renamed(", 1)
     assert mutated != original

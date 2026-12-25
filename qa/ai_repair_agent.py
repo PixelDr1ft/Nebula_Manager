@@ -14,7 +14,7 @@ import sys
 import time
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-BOT_PY = REPO_ROOT / "bot.py"
+BOT_PY = REPO_ROOT / "Nebula_manager.py"
 REPORT_DIR = REPO_ROOT / "qa_reports"
 REPORT_DIR.mkdir(exist_ok=True)
 
@@ -52,7 +52,7 @@ def _run_pytest() -> tuple[int, str]:
 
 
 def _extract_relevant_snippets(pytest_log: str) -> str:
-    line_nums = [int(m) for m in re.findall(r"bot\.py:(\d+)", pytest_log)]
+    line_nums = [int(m) for m in re.findall(r"(?:Nebula_manager|bot)\.py:(\d+)", pytest_log)]
     lines = BOT_PY.read_text(encoding="utf-8").splitlines()
     if not line_nums:
         return "\n".join(f"{i+1}: {l}" for i, l in enumerate(lines[:120]))
@@ -60,7 +60,7 @@ def _extract_relevant_snippets(pytest_log: str) -> str:
     for ln in line_nums[:4]:
         start = max(0, ln - 40)
         end = min(len(lines), ln + 40)
-        chunks.append(f"--- bot.py lines {start+1}-{end} ---\n" + "\n".join(f"{i+1}: {lines[i]}" for i in range(start, end)))
+        chunks.append(f"--- Nebula_manager.py lines {start+1}-{end} ---\n" + "\n".join(f"{i+1}: {lines[i]}" for i in range(start, end)))
     return "\n\n".join(chunks)
 
 
@@ -155,7 +155,7 @@ def run_repair() -> int:
         snippets = _extract_relevant_snippets(log_tail)
         prompt = (
             "You are Nebula Manager's strict QA repair agent.\n"
-            "Analyze the pytest failure and propose a minimal bug fix in bot.py.\n"
+            "Analyze the pytest failure and propose a minimal bug fix in Nebula_manager.py.\n"
             "STRICT RULES:\n"
             "1. NEVER add, remove, rename commands, aliases, parameters, or change permissions/schemas.\n"
             "2. If fixing requires changing intended behavior or is unclear, return status='needs_approval' or 'unclear'.\n"

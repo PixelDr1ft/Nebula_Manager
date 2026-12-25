@@ -69,7 +69,7 @@ jobs:
       - name: Verify approval policy & full pytest after repair
         if: github.event_name != 'workflow_dispatch' || inputs.mode == 'repair'
         run: |
-          python -m py_compile bot.py
+          python -m py_compile Nebula_manager.py
           python qa/check_approval_policy.py
           python -m pytest tests -v --junitxml=qa_reports/junit.xml
           python qa/generate_qa_report.py
@@ -80,7 +80,7 @@ jobs:
           if [ "$(git branch --show-current)" != "qa" ]; then exit 1; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add bot.py tests/
+          git add Nebula_manager.py tests/
           if ! git diff --cached --quiet; then
             git commit -m "[ai-repair] Automated QA bug fix verified on qa branch"
             git push origin qa

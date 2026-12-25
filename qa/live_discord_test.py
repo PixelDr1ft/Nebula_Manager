@@ -24,7 +24,7 @@ from discord.ext import commands
 from discord.ext.commands.view import StringView
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-BOT_PY = REPO_ROOT / "bot.py"
+BOT_PY = REPO_ROOT / "Nebula_manager.py"
 REPORT_DIR = REPO_ROOT / "qa_reports"
 REPORT_DIR.mkdir(exist_ok=True)
 

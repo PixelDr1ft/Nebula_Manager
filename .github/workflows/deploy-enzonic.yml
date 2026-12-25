@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_deploy:
-        description: "Type DEPLOY to confirm deploying bot.py and requirements.txt to Enzonic"
+        description: "Type DEPLOY to confirm deploying Nebula_manager.py and requirements.txt to Enzonic"
         required: true
         default: ""
         type: string
@@ -31,16 +31,17 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install dependencies and verify bot
+      - name: Install dependencies and verify Nebula_manager.py
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          python -m py_compile bot.py
+          python -m py_compile Nebula_manager.py
           python qa/check_approval_policy.py
           python -m pytest tests -q
 
   deploy-enzonic:
     needs: pre-deploy-checks
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # Manual approval gate: configure "production" environment with Required Reviewers in GitHub Settings -> Environments.
     environment: production
@@ -53,30 +54,41 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Validate SFTP secrets without exposing values
+      - name: Set up Node.js 20 for Enzonic Cloud API restart
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate Enzonic SFTP & Cloud API secrets without exposing values
         env:
           ENZONIC_SFTP_HOST: ${{ secrets.ENZONIC_SFTP_HOST }}
           ENZONIC_SFTP_PORT: ${{ secrets.ENZONIC_SFTP_PORT }}
           ENZONIC_SFTP_USERNAME: ${{ secrets.ENZONIC_SFTP_USERNAME }}
           ENZONIC_SFTP_PASSWORD: ${{ secrets.ENZONIC_SFTP_PASSWORD }}
           ENZONIC_SFTP_REMOTE_PATH: ${{ secrets.ENZONIC_SFTP_REMOTE_PATH }}
+          ENZONIC_SFTP_HOST_KEY: ${{ secrets.ENZONIC_SFTP_HOST_KEY }}
+          ENZONIC_CLOUD_API_KEY: ${{ secrets.ENZONIC_CLOUD_API_KEY }}
+          ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
         run: |
-          for var in ENZONIC_SFTP_HOST ENZONIC_SFTP_USERNAME ENZONIC_SFTP_PASSWORD; do
+          for var in ENZONIC_SFTP_HOST ENZONIC_SFTP_USERNAME ENZONIC_SFTP_PASSWORD ENZONIC_SFTP_HOST_KEY ENZONIC_CLOUD_API_KEY ENZONIC_SERVER_ID; do
             if [ -z "${!var}" ]; then
               echo "Missing required GitHub Secret: $var"
               exit 1
             fi
           done
 
-      - name: Upload only bot.py and requirements.txt via SFTP (never overwrite moderation.sqlite3)
+      - name: Verify Enzonic SSH host key fingerprint & upload Nebula_manager.py + requirements.txt
         env:
           ENZONIC_SFTP_HOST: ${{ secrets.ENZONIC_SFTP_HOST }}
           ENZONIC_SFTP_PORT: ${{ secrets.ENZONIC_SFTP_PORT }}
           ENZONIC_SFTP_USERNAME: ${{ secrets.ENZONIC_SFTP_USERNAME }}
           ENZONIC_SFTP_PASSWORD: ${{ secrets.ENZONIC_SFTP_PASSWORD }}
           ENZONIC_SFTP_REMOTE_PATH: ${{ secrets.ENZONIC_SFTP_REMOTE_PATH }}
+          ENZONIC_SFTP_HOST_KEY: ${{ secrets.ENZONIC_SFTP_HOST_KEY }}
         run: |
           pip install --quiet paramiko
+          mkdir -p ~/.ssh
+          echo "$ENZONIC_SFTP_HOST_KEY" > ~/.ssh/enzonic_known_hosts
           python - << 'EOF'
           import os, posixpath
           import paramiko
@@ -87,21 +99,51 @@ jobs:
           password = os.environ["ENZONIC_SFTP_PASSWORD"]
           remote_dir = (os.environ.get("ENZONIC_SFTP_REMOTE_PATH") or "/").strip() or "/"
 
-          # Upload ONLY production entry files; never touch moderation.sqlite3, .env, or live data.
-          files_to_deploy = ["bot.py", "requirements.txt"]
+          # Upload ONLY production entry files; never touch moderation.sqlite3, .env, or persistent data.
+          files_to_deploy = ["Nebula_manager.py", "requirements.txt"]
 
-          transport = paramiko.Transport((host, port))
+          ssh = paramiko.SSHClient()
+          ssh.load_host_keys(os.path.expanduser("~/.ssh/enzonic_known_hosts"))
+          ssh.set_missing_host_key_policy(paramiko.RejectPolicy())
+          ssh.connect(hostname=host, port=port, username=username, password=password, timeout=20)
           try:
-              transport.connect(username=username, password=password)
-              sftp = paramiko.SFTPClient.from_transport(transport)
+              sftp = ssh.open_sftp()
               try:
                   sftp.chdir(remote_dir)
                   for fname in files_to_deploy:
                       remote_target = posixpath.join(remote_dir, fname)
+                      local_size = os.path.getsize(fname)
                       sftp.put(fname, remote_target)
-                      print(f"Uploaded {fname} -> {remote_target}")
+                      remote_stat = sftp.stat(remote_target)
+                      if remote_stat.st_size != local_size:
+                          raise RuntimeError(f"Size mismatch for {fname}: local={local_size} remote={remote_stat.st_size}")
+                      print(f"Verified upload: {fname} ({remote_stat.st_size} bytes)")
               finally:
                   sftp.close()
           finally:
-              transport.close()
+              ssh.close()
+          EOF
+
+      - name: Restart bot process via official @enzonic/cloud-api
+        env:
+          ENZONIC_CLOUD_API_KEY: ${{ secrets.ENZONIC_CLOUD_API_KEY }}
+          ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
+        run: |
+          npm install --no-save --silent @enzonic/cloud-api
+          node - << 'EOF'
+          const { CloudClient } = require("@enzonic/cloud-api");
+
+          (async () => {
+            const apiKey = (process.env.ENZONIC_CLOUD_API_KEY || "").trim();
+            const serverId = (process.env.ENZONIC_SERVER_ID || "").trim();
+            if (!apiKey || !serverId) {
+              throw new Error("Missing ENZONIC_CLOUD_API_KEY or ENZONIC_SERVER_ID");
+            }
+            const cloud = new CloudClient({ apiKey });
+            await cloud.servers.power(serverId, "restart");
+            console.log("Enzonic bot-process restart signal sent successfully.");
+          })().catch((err) => {
+            console.error("Enzonic restart failed:", err && err.message ? err.message : String(err));
+            process.exit(1);
+          });
           EOF

@@ -8,7 +8,7 @@ import pathlib
 import re
 
 BOT_DIR = pathlib.Path(__file__).resolve().parent.parent
-BOT_PY = BOT_DIR / "bot.py"
+BOT_PY = BOT_DIR / "Nebula_manager.py"
 QA_DIR = BOT_DIR / "qa"
 QA_DIR.mkdir(exist_ok=True)
 
@@ -113,7 +113,7 @@ def extract_inventory() -> dict:
     bg_tasks = sorted({m.group(1).strip() for m in re.finditer(r"asyncio\.create_task\(([^)]+)\)", src)})
 
     inventory = {
-        "source_file": "bot.py",
+        "source_file": "Nebula_manager.py",
         "counts": {
             "total_commands": len(commands),
             "prefix": sum(1 for c in commands if c["type"] == "prefix"),
