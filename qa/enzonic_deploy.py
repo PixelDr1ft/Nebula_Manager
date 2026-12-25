@@ -43,6 +43,7 @@ def _api_request(
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Accept": "application/json",
+        "User-Agent": "NebulaManager-Deploy/1.0",
     }
     data = None
     if json_body is not None:
