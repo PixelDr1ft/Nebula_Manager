@@ -801,17 +801,14 @@ def test_rollback_safety_guards_and_failure_modes(tmp_path, monkeypatch):
 
 def test_gemini_geo_restriction_vs_bad_request_and_live_probe(bot_mod):
     """Verify HTTP 400 geo-restriction is distinguished from invalid parameter 400 without exposing secrets."""
-    import asyncio
-    import httpx
-    from openai import BadRequestError
+    from unittest.mock import MagicMock
 
     assert "user location is not supported" in BOT_PY.read_text(encoding="utf-8").casefold()
 
-    req = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
-    geo_resp = httpx.Response(
-        400,
-        json={"error": {"code": 400, "message": "User location is not supported for the API use.", "status": "FAILED_PRECONDITION"}},
-        request=req,
-    )
-    geo_exc = BadRequestError("User location is not supported for the API use.", response=geo_resp, body=geo_resp.json())
+    geo_body = {"error": {"code": 400, "message": "User location is not supported for the API use.", "status": "FAILED_PRECONDITION"}}
+    geo_exc = MagicMock()
+    geo_exc.status_code = 400
+    geo_exc.body = geo_body
+    geo_exc.response = MagicMock(status_code=400, text='{"error":{"code":400,"message":"User location is not supported for the API use.","status":"FAILED_PRECONDITION"}}')
+    geo_exc.response.json.return_value = geo_body
     assert "user location is not supported" in bot_mod._format_ai_structured_error(geo_exc).casefold()
