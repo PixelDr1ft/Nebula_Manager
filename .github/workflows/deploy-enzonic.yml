@@ -82,7 +82,7 @@ jobs:
             exit 1
           fi
 
-      - name: Read-only Enzonic v1 API authentication & server access check (no upload, no restart)
+      - name: Read-only Enzonic Customer Panel API authentication & server access check (no upload, no restart)
         env:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
@@ -112,7 +112,7 @@ jobs:
             exit 1
           fi
 
-      - name: Verify Nebula Manager server identity (GET /servers/{server_id})
+      - name: Verify Nebula Manager server identity (GET /api/client/servers/{server})
         env:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
@@ -127,14 +127,14 @@ jobs:
           ENZONIC_API_BASE: ${{ vars.ENZONIC_API_BASE }}
         run: python qa/backup_restore.py remote-backup
 
-      - name: Upload only Nebula_manager.py and requirements.txt via Enzonic v1 API
+      - name: Upload only Nebula_manager.py and requirements.txt via Enzonic Customer Panel API
         env:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
           ENZONIC_API_BASE: ${{ vars.ENZONIC_API_BASE }}
         run: python qa/enzonic_deploy.py upload
 
-      - name: Restart bot process & verify running state via Enzonic v1 API
+      - name: Restart bot process & verify running state via Enzonic Customer Panel API
         env:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
