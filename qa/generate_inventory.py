@@ -1,4 +1,4 @@
-"""Generate Nebula Manager Phase 4 QA Baseline Inventory from bot.py via AST."""
+"""Generate Nebula Manager Phase 4 QA Baseline Inventory from Nebula_manager.py via AST."""
 
 from __future__ import annotations
 

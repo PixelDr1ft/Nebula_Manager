@@ -43,7 +43,6 @@ jobs:
     needs: pre-deploy-checks
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Manual approval gate: configure "production" environment with Required Reviewers in GitHub Settings -> Environments.
     environment: production
     steps:
       - name: Checkout repository
@@ -54,12 +53,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Set up Node.js 20 for Enzonic Cloud API restart
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Validate Enzonic SFTP & Cloud API secrets without exposing values
+      - name: Validate Enzonic SFTP & REST API secrets without exposing values
         env:
           ENZONIC_SFTP_HOST: ${{ secrets.ENZONIC_SFTP_HOST }}
           ENZONIC_SFTP_PORT: ${{ secrets.ENZONIC_SFTP_PORT }}
@@ -67,17 +61,56 @@ jobs:
           ENZONIC_SFTP_PASSWORD: ${{ secrets.ENZONIC_SFTP_PASSWORD }}
           ENZONIC_SFTP_REMOTE_PATH: ${{ secrets.ENZONIC_SFTP_REMOTE_PATH }}
           ENZONIC_SFTP_HOST_KEY: ${{ secrets.ENZONIC_SFTP_HOST_KEY }}
-          ENZONIC_CLOUD_API_KEY: ${{ secrets.ENZONIC_CLOUD_API_KEY }}
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
         run: |
-          for var in ENZONIC_SFTP_HOST ENZONIC_SFTP_USERNAME ENZONIC_SFTP_PASSWORD ENZONIC_SFTP_HOST_KEY ENZONIC_CLOUD_API_KEY ENZONIC_SERVER_ID; do
+          for var in ENZONIC_SFTP_HOST ENZONIC_SFTP_USERNAME ENZONIC_SFTP_PASSWORD ENZONIC_SFTP_HOST_KEY ENZONIC_API_KEY ENZONIC_SERVER_ID; do
             if [ -z "${!var}" ]; then
               echo "Missing required GitHub Secret: $var"
               exit 1
             fi
           done
 
-      - name: Verify Enzonic SSH host key fingerprint & upload Nebula_manager.py + requirements.txt
+      - name: Verify Enzonic server identity & pre-deploy state via REST API (servers:read)
+        env:
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
+          ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
+        run: |
+          python - << 'EOF'
+          import json, os, urllib.request
+
+          api_key = os.environ["ENZONIC_API_KEY"].strip()
+          server_id = os.environ["ENZONIC_SERVER_ID"].strip()
+          headers = {
+              "Authorization": f"Bearer {api_key}",
+              "Accept": "application/json",
+          }
+
+          req_info = urllib.request.Request(
+              f"https://reseller.enzonic.com/api/v1/servers/{server_id}",
+              headers=headers,
+              method="GET",
+          )
+          with urllib.request.urlopen(req_info, timeout=20) as resp:
+              info_data = json.loads(resp.read().decode("utf-8"))
+
+          attrs = info_data.get("attributes") or info_data.get("data", {}).get("attributes") or info_data
+          srv_name = str(attrs.get("name") or "").strip()
+          if srv_name and "nebula" not in srv_name.casefold():
+              raise RuntimeError(f"Refusing deploy: server name {srv_name!r} does not appear to be Nebula Manager.")
+
+          req_res = urllib.request.Request(
+              f"https://reseller.enzonic.com/api/v1/servers/{server_id}/resources",
+              headers=headers,
+              method="GET",
+          )
+          with urllib.request.urlopen(req_res, timeout=20) as resp:
+              res_data = json.loads(resp.read().decode("utf-8"))
+          res_attrs = res_data.get("attributes") or res_data.get("data", {}).get("attributes") or res_data
+          print(f"Verified Enzonic server {server_id} ({srv_name or 'unnamed'}), current_state={res_attrs.get('current_state')}")
+          EOF
+
+      - name: Verify SSH known_hosts format & upload Nebula_manager.py + requirements.txt via SFTP
         env:
           ENZONIC_SFTP_HOST: ${{ secrets.ENZONIC_SFTP_HOST }}
           ENZONIC_SFTP_PORT: ${{ secrets.ENZONIC_SFTP_PORT }}
@@ -87,10 +120,8 @@ jobs:
           ENZONIC_SFTP_HOST_KEY: ${{ secrets.ENZONIC_SFTP_HOST_KEY }}
         run: |
           pip install --quiet paramiko
-          mkdir -p ~/.ssh
-          echo "$ENZONIC_SFTP_HOST_KEY" > ~/.ssh/enzonic_known_hosts
           python - << 'EOF'
-          import os, posixpath
+          import os, pathlib, posixpath
           import paramiko
 
           host = os.environ["ENZONIC_SFTP_HOST"].strip()
@@ -98,12 +129,24 @@ jobs:
           username = os.environ["ENZONIC_SFTP_USERNAME"].strip()
           password = os.environ["ENZONIC_SFTP_PASSWORD"]
           remote_dir = (os.environ.get("ENZONIC_SFTP_REMOTE_PATH") or "/").strip() or "/"
+          host_key_line = os.environ["ENZONIC_SFTP_HOST_KEY"].strip()
+
+          parts = host_key_line.split()
+          if len(parts) < 3 or parts[0].startswith("#"):
+              raise RuntimeError(
+                  "ENZONIC_SFTP_HOST_KEY must be in OpenSSH known_hosts format: "
+                  "'[host]:port key_type base64_key' (or 'host key_type base64_key' for port 22)."
+              )
+
+          kh_path = pathlib.Path.home() / ".ssh" / "enzonic_known_hosts"
+          kh_path.parent.mkdir(parents=True, exist_ok=True)
+          kh_path.write_text(host_key_line + "\n", encoding="utf-8")
 
           # Upload ONLY production entry files; never touch moderation.sqlite3, .env, or persistent data.
           files_to_deploy = ["Nebula_manager.py", "requirements.txt"]
 
           ssh = paramiko.SSHClient()
-          ssh.load_host_keys(os.path.expanduser("~/.ssh/enzonic_known_hosts"))
+          ssh.load_host_keys(str(kh_path))
           ssh.set_missing_host_key_policy(paramiko.RejectPolicy())
           ssh.connect(hostname=host, port=port, username=username, password=password, timeout=20)
           try:
@@ -124,26 +167,48 @@ jobs:
               ssh.close()
           EOF
 
-      - name: Restart bot process via official @enzonic/cloud-api
+      - name: Restart bot process & verify running state via Enzonic REST API (servers:power + servers:read)
         env:
-          ENZONIC_CLOUD_API_KEY: ${{ secrets.ENZONIC_CLOUD_API_KEY }}
+          ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
         run: |
-          npm install --no-save --silent @enzonic/cloud-api
-          node - << 'EOF'
-          const { CloudClient } = require("@enzonic/cloud-api");
+          python - << 'EOF'
+          import json, os, time, urllib.request
 
-          (async () => {
-            const apiKey = (process.env.ENZONIC_CLOUD_API_KEY || "").trim();
-            const serverId = (process.env.ENZONIC_SERVER_ID || "").trim();
-            if (!apiKey || !serverId) {
-              throw new Error("Missing ENZONIC_CLOUD_API_KEY or ENZONIC_SERVER_ID");
-            }
-            const cloud = new CloudClient({ apiKey });
-            await cloud.servers.power(serverId, "restart");
-            console.log("Enzonic bot-process restart signal sent successfully.");
-          })().catch((err) => {
-            console.error("Enzonic restart failed:", err && err.message ? err.message : String(err));
-            process.exit(1);
-          });
+          api_key = os.environ["ENZONIC_API_KEY"].strip()
+          server_id = os.environ["ENZONIC_SERVER_ID"].strip()
+          headers = {
+              "Authorization": f"Bearer {api_key}",
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+          }
+
+          req_power = urllib.request.Request(
+              f"https://reseller.enzonic.com/api/v1/servers/{server_id}/power",
+              data=json.dumps({"signal": "restart"}).encode("utf-8"),
+              headers=headers,
+              method="POST",
+          )
+          with urllib.request.urlopen(req_power, timeout=20) as resp:
+              if resp.status not in (200, 202, 204):
+                  raise RuntimeError(f"Unexpected power restart HTTP status: {resp.status}")
+          print("Enzonic bot-process restart signal accepted.")
+
+          for attempt in range(1, 13):
+              time.sleep(5)
+              req_res = urllib.request.Request(
+                  f"https://reseller.enzonic.com/api/v1/servers/{server_id}/resources",
+                  headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+                  method="GET",
+              )
+              with urllib.request.urlopen(req_res, timeout=20) as resp:
+                  res_data = json.loads(resp.read().decode("utf-8"))
+              attrs = res_data.get("attributes") or res_data.get("data", {}).get("attributes") or res_data
+              state = str(attrs.get("current_state") or "").lower()
+              print(f"Poll {attempt}/12: current_state={state}")
+              if state == "running":
+                  print("Enzonic bot process verified running.")
+                  break
+          else:
+              raise RuntimeError("Bot process did not reach 'running' state within 60s after restart.")
           EOF

@@ -31,7 +31,7 @@ _MATRIX_RESULTS: dict[str, dict] = {}
 
 @pytest.fixture(scope="module")
 def bot_mod(tmp_path_factory):
-    """Load bot.py with isolated temporary SQLite DB and stubbed Discord login."""
+    """Load Nebula_manager.py with isolated temporary SQLite DB and stubbed Discord login."""
     tmp_dir = tmp_path_factory.mktemp("nebula_all_cmds")
     (tmp_dir / "moderation.sqlite3").touch()
 

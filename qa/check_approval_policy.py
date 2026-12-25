@@ -1,4 +1,4 @@
-"""Phase 3 & 11 Enforcement: Verify bot.py matches approved qa/baseline_inventory.json without unapproved command/schema changes."""
+"""Phase 3 & 11 Enforcement: Verify Nebula_manager.py matches approved qa/baseline_inventory.json without unapproved command/schema changes."""
 
 from __future__ import annotations
 

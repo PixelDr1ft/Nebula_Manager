@@ -31,7 +31,7 @@ from check_approval_policy import verify_against_baseline  # noqa: E402
 
 @pytest.fixture(scope="module")
 def bot_mod(tmp_path_factory):
-    """Import bot.py against an isolated temporary SQLite database (never touches production DB)."""
+    """Import Nebula_manager.py against an isolated temporary SQLite database (never touches production DB)."""
     tmp_dir = tmp_path_factory.mktemp("nebula_qa_db")
     tmp_db = tmp_dir / "moderation.sqlite3"
     tmp_db.touch()
@@ -332,3 +332,18 @@ def test_gemini_timeout_and_malformed_response_handling(bot_mod):
             )
         )
     assert "Timed out" in str(exc_info.value)
+
+
+def test_enzonic_deploy_workflow_and_rest_contract():
+    """Verify Enzonic deploy workflow enforces main-only, known_hosts RejectPolicy, Nebula_manager.py, and official REST endpoints."""
+    wf = (REPO_ROOT / ".github" / "workflows" / "deploy-enzonic.yml").read_text(encoding="utf-8")
+    assert "if: github.ref == 'refs/heads/main'" in wf
+    assert "environment: production" in wf
+    assert 'confirm_deploy }}" != "DEPLOY"' in wf
+    assert 'files_to_deploy = ["Nebula_manager.py", "requirements.txt"]' in wf
+    assert "paramiko.RejectPolicy()" in wf
+    assert "https://reseller.enzonic.com/api/v1/servers/{server_id}/power" in wf
+    assert "https://reseller.enzonic.com/api/v1/servers/{server_id}/resources" in wf
+    assert '{"signal": "restart"}' in wf
+    assert "@enzonic/cloud-api" not in wf
+    assert "ssh-keyscan" not in wf

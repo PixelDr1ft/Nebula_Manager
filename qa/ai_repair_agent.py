@@ -65,7 +65,7 @@ def _extract_relevant_snippets(pytest_log: str) -> str:
 
 
 def check_gemini_api_connectivity() -> int:
-    """Safely verify bot.py's Gemini config & GEMINI_API_KEY without modifying bot.py or printing secrets."""
+    """Safely verify Nebula_manager.py's Gemini config & GEMINI_API_KEY without modifying Nebula_manager.py or printing secrets."""
     api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
     bot_text = BOT_PY.read_text(encoding="utf-8")
     m_model = re.search(r'^PREFERRED_GEMINI_MODEL\s*=\s*"([^"]+)"', bot_text, flags=re.M)
@@ -243,7 +243,7 @@ def run_repair() -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--check-api", action="store_true", help="Verify Gemini API connectivity without modifying bot.py")
+    parser.add_argument("--check-api", action="store_true", help="Verify Gemini API connectivity without modifying Nebula_manager.py")
     args = parser.parse_args()
     if args.check_api:
         return check_gemini_api_connectivity()
