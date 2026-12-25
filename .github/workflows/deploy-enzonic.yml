@@ -63,19 +63,19 @@ jobs:
             exit 1
           fi
 
-      - name: Verify API scopes (GET /me) and Nebula Manager server identity (GET /servers)
+      - name: Verify Nebula Manager server identity (GET /api/client/servers/{server})
         env:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
         run: python qa/enzonic_deploy.py verify
 
-      - name: Upload only Nebula_manager.py and requirements.txt via Enzonic File Upload API
+      - name: Upload only Nebula_manager.py and requirements.txt via Enzonic Customer API
         env:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}
         run: python qa/enzonic_deploy.py upload
 
-      - name: Restart bot process & verify running state via Enzonic REST API (servers:power + servers:read)
+      - name: Restart bot process & verify running state via Enzonic Customer API
         env:
           ENZONIC_API_KEY: ${{ secrets.ENZONIC_API_KEY }}
           ENZONIC_SERVER_ID: ${{ secrets.ENZONIC_SERVER_ID }}

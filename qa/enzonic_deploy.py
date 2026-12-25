@@ -1,7 +1,7 @@
-"""Verified Enzonic File Upload & Power REST API helper for Nebula Manager deployment.
+"""Verified Enzonic Customer Panel Client API helper for Nebula Manager deployment.
 
-Official docs: https://reseller.enzonic.com/docs
-Required scopes: servers:read, servers:files, servers:power
+Official customer docs: https://panel.enzonic.com/account/developers
+Base URL: https://panel.enzonic.com/api/client
 """
 
 from __future__ import annotations
@@ -13,11 +13,10 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-import uuid
 
-ENZONIC_API_BASE = "https://reseller.enzonic.com/api/v1"
-REQUIRED_SCOPES = {"servers:read", "servers:files", "servers:power"}
+ENZONIC_CLIENT_API_BASE = "https://panel.enzonic.com/api/client"
 FILES_TO_DEPLOY = ("Nebula_manager.py", "requirements.txt")
 
 
@@ -25,146 +24,134 @@ def _sanitize(text: str, api_key: str = "") -> str:
     cleaned = str(text or "")
     if api_key:
         cleaned = cleaned.replace(api_key, "[REDACTED]")
+    cleaned = re.sub(r"hydro_[0-9A-Za-z_\-]+", "[REDACTED_HYDRO_KEY]", cleaned)
     cleaned = re.sub(r"enz_live_[0-9A-Za-z_\-]+", "[REDACTED_ENZONIC_KEY]", cleaned)
     return cleaned
 
 
-def _api_request(method: str, path: str, api_key: str, body: dict | None = None, timeout: float = 20.0) -> dict:
-    base = (os.getenv("ENZONIC_API_BASE") or ENZONIC_API_BASE).strip().rstrip("/")
+def _api_request(
+    method: str,
+    path: str,
+    api_key: str,
+    json_body: dict | None = None,
+    raw_bytes: bytes | None = None,
+    content_type: str = "application/json",
+    timeout: float = 30.0,
+) -> tuple[int, dict]:
+    base = (os.getenv("ENZONIC_API_BASE") or ENZONIC_CLIENT_API_BASE).strip().rstrip("/")
     url = f"{base}{path}"
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Accept": "application/json",
     }
-    raw_body = None
-    if body is not None:
+    data = None
+    if json_body is not None:
         headers["Content-Type"] = "application/json"
-        raw_body = json.dumps(body).encode("utf-8")
+        data = json.dumps(json_body).encode("utf-8")
+    elif raw_bytes is not None:
+        headers["Content-Type"] = content_type
+        data = raw_bytes
 
-    req = urllib.request.Request(url, data=raw_body, headers=headers, method=method)
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             payload_text = resp.read().decode("utf-8")
-            return json.loads(payload_text) if payload_text.strip() else {}
+            parsed = json.loads(payload_text) if payload_text.strip() else {}
+            return resp.status, parsed
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f"Enzonic API HTTP {exc.code} on {method} {path}: {_sanitize(exc.reason, api_key)}") from exc
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"Enzonic API error on {method} {path}: {_sanitize(str(exc), api_key)}") from exc
 
 
-def _upload_multipart_files(upload_url: str, file_paths: tuple[str, ...] = FILES_TO_DEPLOY, timeout: float = 30.0) -> int:
-    boundary = f"----NebulaBoundary{uuid.uuid4().hex}"
-    body_parts: list[bytes] = []
-    for fname in file_paths:
+def resolve_and_verify_server(api_key: str, configured_server_id: str = "") -> tuple[str, str, str]:
+    """Verify server via GET /api/client/servers/{server} (or GET /api/client) and GET .../resources."""
+    target_id = configured_server_id.strip()
+    if not target_id:
+        _, listing = _api_request("GET", "", api_key)
+        items = listing.get("data") if isinstance(listing, dict) else None
+        if not isinstance(items, list):
+            raise RuntimeError("Enzonic GET /api/client response missing 'data' list.")
+        matches = []
+        for item in items:
+            attrs = (item or {}).get("attributes") or {}
+            if "nebula" in str(attrs.get("name") or "").casefold():
+                matches.append(attrs)
+        if len(matches) != 1:
+            raise RuntimeError(f"Expected 1 Nebula Manager server from GET /api/client, found {len(matches)}.")
+        target_id = str(matches[0].get("identifier") or "").strip()
+
+    if not re.fullmatch(r"(?:[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", target_id, re.I):
+        raise RuntimeError(f"Invalid Enzonic customer server ID format: {target_id!r}.")
+
+    _, info = _api_request("GET", f"/servers/{target_id}", api_key)
+    attrs = info.get("attributes") if isinstance(info, dict) else None
+    if not isinstance(attrs, dict):
+        raise RuntimeError("Refusing deploy: Enzonic GET /servers/{server} response missing 'attributes'.")
+
+    srv_name = str(attrs.get("name") or "").strip()
+    if not srv_name or "nebula" not in srv_name.casefold():
+        raise RuntimeError(f"Refusing deploy: Enzonic server '{srv_name}' does not match Nebula Manager.")
+
+    _, res = _api_request("GET", f"/servers/{target_id}/resources", api_key)
+    res_attrs = res.get("attributes") if isinstance(res, dict) else None
+    if not isinstance(res_attrs, dict) or "current_state" not in res_attrs:
+        raise RuntimeError("Enzonic GET /servers/{server}/resources response missing 'attributes.current_state'.")
+
+    state = str(res_attrs.get("current_state") or "").strip().lower()
+    return target_id, srv_name, state
+
+
+def upload_release_files(api_key: str, server_id: str, directory: str = "/") -> dict[str, int]:
+    """Upload ONLY Nebula_manager.py and requirements.txt via POST .../files/write and verify sizes via .../files/list."""
+    expected_sizes: dict[str, int] = {}
+    for fname in FILES_TO_DEPLOY:
         p = pathlib.Path(fname)
         if not p.is_file():
             raise RuntimeError(f"Missing deployment file: {fname}")
         content = p.read_bytes()
-        body_parts.append(
-            (
-                f"--{boundary}\r\n"
-                f'Content-Disposition: form-data; name="files"; filename="{p.name}"\r\n'
-                f"Content-Type: application/octet-stream\r\n\r\n"
-            ).encode("utf-8")
-            + content
-            + b"\r\n"
+        expected_sizes[fname] = len(content)
+        remote_path = f"{directory.rstrip('/')}/{fname}" if directory != "/" else f"/{fname}"
+        query = urllib.parse.urlencode({"file": remote_path})
+        status, _ = _api_request(
+            "POST",
+            f"/servers/{server_id}/files/write?{query}",
+            api_key,
+            raw_bytes=content,
+            content_type="text/plain",
         )
-    body_parts.append(f"--{boundary}--\r\n".encode("utf-8"))
-    payload = b"".join(body_parts)
+        if status not in (200, 204):
+            raise RuntimeError(f"Unexpected HTTP {status} uploading {fname}")
 
-    req = urllib.request.Request(
-        upload_url,
-        data=payload,
-        headers={
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
-            "Content-Length": str(len(payload)),
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            if resp.status not in (200, 201, 204):
-                raise RuntimeError(f"Unexpected upload HTTP status: {resp.status}")
-            return resp.status
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"Enzonic file upload HTTP {exc.code}: {exc.reason}") from exc
-    except (urllib.error.URLError, TimeoutError) as exc:
-        raise RuntimeError(f"Enzonic file upload error: {exc}") from exc
+    dir_query = urllib.parse.urlencode({"directory": directory})
+    _, listing = _api_request("GET", f"/servers/{server_id}/files/list?{dir_query}", api_key)
+    remote_sizes: dict[str, int] = {}
+    for item in (listing.get("data") or []):
+        attrs = (item or {}).get("attributes") or {}
+        if attrs.get("is_file"):
+            remote_sizes[str(attrs.get("name") or "")] = int(attrs.get("size") or 0)
 
-
-def verify_key_and_scopes(api_key: str) -> list[str]:
-    """Verify key via GET /api/v1/me and confirm servers:read, servers:files, servers:power are active."""
-    me = _api_request("GET", "/me", api_key)
-    key_obj = (me.get("data") or {}).get("key") if isinstance(me, dict) else None
-    if not isinstance(key_obj, dict):
-        raise RuntimeError("Enzonic GET /me response missing 'data.key'.")
-    active = [str(s) for s in (key_obj.get("active_scopes") or key_obj.get("scopes") or [])]
-    missing = sorted(REQUIRED_SCOPES - set(active))
-    if missing:
-        raise RuntimeError(f"Enzonic API key missing required scopes: {', '.join(missing)}")
-    return active
-
-
-def resolve_and_verify_server(api_key: str, configured_server_id: str = "") -> tuple[str, str, str]:
-    """Discover or verify srv_* ID via GET /servers and GET /servers/{id}, plus initial data.state."""
-    target_id = configured_server_id.strip()
-    if not target_id:
-        listing = _api_request("GET", "/servers", api_key)
-        servers = listing.get("data") if isinstance(listing, dict) else None
-        if not isinstance(servers, list):
-            raise RuntimeError("Enzonic GET /servers response missing 'data' list.")
-        matches = [s for s in servers if "nebula" in str((s or {}).get("name") or "").casefold()]
-        if len(matches) != 1:
-            raise RuntimeError(f"Expected 1 Nebula Manager server from GET /servers, found {len(matches)}.")
-        target_id = str(matches[0].get("id") or "").strip()
-
-    if not re.fullmatch(r"srv_[0-9a-z]{16}", target_id):
-        raise RuntimeError(f"Invalid API server ID format: {target_id!r} (expected srv_[0-9a-z]{{16}}).")
-
-    info = _api_request("GET", f"/servers/{target_id}", api_key)
-    data = info.get("data") if isinstance(info, dict) else None
-    if not isinstance(data, dict):
-        raise RuntimeError("Refusing deploy: Enzonic GET /servers/{id} response missing 'data' object.")
-
-    srv_name = str(data.get("name") or "").strip()
-    if not srv_name or "nebula" not in srv_name.casefold():
-        raise RuntimeError(f"Refusing deploy: Enzonic server '{srv_name}' does not match Nebula Manager.")
-
-    resources = _api_request("GET", f"/servers/{target_id}/resources", api_key)
-    res_data = resources.get("data") if isinstance(resources, dict) else None
-    if not isinstance(res_data, dict) or "state" not in res_data:
-        raise RuntimeError("Enzonic GET /servers/{id}/resources response missing 'data.state'.")
-
-    state = str(res_data.get("state") or "").strip().lower()
-    return target_id, srv_name, state
-
-
-def upload_release_files(api_key: str, server_id: str, directory: str = "/") -> list[str]:
-    """Request single-purpose upload URL and upload ONLY Nebula_manager.py and requirements.txt."""
-    url_resp = _api_request("POST", f"/servers/{server_id}/files/upload-url", api_key, body={"directory": directory})
-    url_data = url_resp.get("data") if isinstance(url_resp, dict) else None
-    upload_url = str((url_data or {}).get("url") or "").strip()
-    if not upload_url.startswith("https://"):
-        raise RuntimeError("Enzonic POST /files/upload-url did not return a valid HTTPS upload URL.")
-
-    _upload_multipart_files(upload_url, FILES_TO_DEPLOY)
-    return list(FILES_TO_DEPLOY)
+    for fname, local_size in expected_sizes.items():
+        if fname not in remote_sizes:
+            raise RuntimeError(f"Uploaded file {fname} missing from remote files/list.")
+        if remote_sizes[fname] != local_size:
+            raise RuntimeError(f"Size mismatch for {fname}: local={local_size} remote={remote_sizes[fname]}")
+    return expected_sizes
 
 
 def restart_and_wait(api_key: str, server_id: str, max_polls: int = 12, poll_interval: float = 5.0) -> str:
-    """Send restart signal, verify data.accepted == true, and poll data.state until running."""
-    power_resp = _api_request("POST", f"/servers/{server_id}/power", api_key, body={"signal": "restart"})
-    power_data = power_resp.get("data") if isinstance(power_resp, dict) else None
-    if not isinstance(power_data, dict) or power_data.get("accepted") is not True:
-        raise RuntimeError("Enzonic POST /servers/{id}/power did not return data.accepted = true.")
+    """Send restart signal via POST .../power and poll GET .../resources until current_state == running."""
+    status, _ = _api_request("POST", f"/servers/{server_id}/power", api_key, json_body={"signal": "restart"})
+    if status not in (200, 202, 204):
+        raise RuntimeError(f"Unexpected HTTP {status} from POST /servers/{{server}}/power")
 
     for attempt in range(1, max_polls + 1):
         if poll_interval > 0:
             time.sleep(poll_interval)
-        res = _api_request("GET", f"/servers/{server_id}/resources", api_key)
-        res_data = res.get("data") if isinstance(res, dict) else None
-        state = str((res_data or {}).get("state") or "").strip().lower()
-        print(f"Poll {attempt}/{max_polls}: data.state={state}")
+        _, res = _api_request("GET", f"/servers/{server_id}/resources", api_key)
+        res_attrs = res.get("attributes") if isinstance(res, dict) else None
+        state = str((res_attrs or {}).get("current_state") or "").strip().lower()
+        print(f"Poll {attempt}/{max_polls}: attributes.current_state={state}")
         if state == "running":
             return state
 
@@ -183,18 +170,17 @@ def main(argv: list[str] | None = None) -> int:
         print("Missing ENZONIC_API_KEY.")
         return 1
 
-    scopes = verify_key_and_scopes(api_key)
     resolved_id, name, state = resolve_and_verify_server(api_key, server_id)
     if args[0] == "verify":
-        print(f"Verified key scopes={scopes} server={resolved_id} (data.name={name!r}, data.state={state!r})")
+        print(f"Verified Enzonic customer server {resolved_id} (name={name!r}, current_state={state!r})")
         return 0
     if args[0] == "upload":
-        uploaded = upload_release_files(api_key, resolved_id, directory="/")
-        print(f"Uploaded via Enzonic File Upload API: {uploaded}")
+        verified = upload_release_files(api_key, resolved_id, directory="/")
+        print(f"Uploaded & verified via Enzonic Customer API: {verified}")
         return 0
 
     final_state = restart_and_wait(api_key, resolved_id)
-    print(f"Enzonic bot process verified running (data.state={final_state!r})")
+    print(f"Enzonic bot process verified running (current_state={final_state!r})")
     return 0
 
 
