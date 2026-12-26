@@ -2547,6 +2547,84 @@ async def ltc_price(ctx):
   await ctx.reply(embed=embed, mention_author=False)
 
 
+_CONVERT_COIN_IDS = {
+  "ltc": "litecoin",
+  "litecoin": "litecoin",
+  "btc": "bitcoin",
+  "bitcoin": "bitcoin",
+  "eth": "ethereum",
+  "ethereum": "ethereum",
+  "sol": "solana",
+  "solana": "solana",
+  "usdt": "tether",
+}
+_CONVERT_FIAT = {"usd", "inr"}
+
+
+@bot.command(name="convert", description="Convert live between Crypto (LTC/BTC/ETH/SOL/USDT) and INR/USD.", help="Convert live between Crypto (LTC/BTC/ETH/SOL/USDT) and INR/USD. Usage: `$convert 500 inr to ltc`.")
+async def convert_currency(ctx, *, expression: str):
+  if ctx.interaction is not None and not ctx.interaction.response.is_done():
+    await ctx.defer()
+  cleaned = re.sub(r"\s+", " ", (expression or "").strip().lower())
+  m = re.fullmatch(r"(\d+(?:\.\d+)?)\s+([a-z]+)(?:\s+to)?\s+([a-z]+)", cleaned)
+  if not m:
+    return await ctx.reply("⚠️ Usage: `$convert 500 inr to ltc` or `$convert 0.5 ltc usd` (supports LTC, BTC, ETH, SOL, USDT, INR, USD).")
+  amount = float(m.group(1))
+  src, dst = m.group(2), m.group(3)
+  if amount <= 0:
+    return await ctx.reply("⚠️ Amount must be greater than `0`.")
+  if src not in _CONVERT_COIN_IDS and src not in _CONVERT_FIAT:
+    return await ctx.reply(f"⚠️ Unsupported source currency: `{src.upper()}`.")
+  if dst not in _CONVERT_COIN_IDS and dst not in _CONVERT_FIAT:
+    return await ctx.reply(f"⚠️ Unsupported target currency: `{dst.upper()}`.")
+  if src == dst:
+    return await ctx.reply(f"💱 `{amount:g} {src.upper()}` = **`{amount:,.6f} {dst.upper()}`**")
+
+  coin_ids = set()
+  if src in _CONVERT_COIN_IDS:
+    coin_ids.add(_CONVERT_COIN_IDS[src])
+  if dst in _CONVERT_COIN_IDS:
+    coin_ids.add(_CONVERT_COIN_IDS[dst])
+  if not coin_ids:
+    coin_ids.add("tether")  # pivot for USD <-> INR
+  url = f"https://api.coingecko.com/api/v3/simple/price?ids={','.join(sorted(coin_ids))}&vs_currencies=usd,inr"
+  request = urllib.request.Request(url, headers={"User-Agent": "NebulaManager/1.0"})
+  try:
+    def _fetch():
+      with urllib.request.urlopen(request, timeout=12) as response:
+        return json.loads(response.read().decode("utf-8"))
+    data = await asyncio.to_thread(_fetch)
+  except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError, ValueError):
+    return await ctx.reply("⚠️ Couldn't fetch live exchange rates right now. Please try again later.")
+
+  def _to_usd(val: float, cur: str) -> float:
+    if cur == "usd":
+      return val
+    if cur == "inr":
+      ref = data.get("tether") or next(iter(data.values()), {})
+      return val * (float(ref["usd"]) / float(ref["inr"]))
+    return val * float(data[_CONVERT_COIN_IDS[cur]]["usd"])
+
+  def _from_usd(usd_val: float, cur: str) -> float:
+    if cur == "usd":
+      return usd_val
+    if cur == "inr":
+      ref = data.get("tether") or next(iter(data.values()), {})
+      return usd_val * (float(ref["inr"]) / float(ref["usd"]))
+    return usd_val / float(data[_CONVERT_COIN_IDS[cur]]["usd"])
+
+  try:
+    result = _from_usd(_to_usd(amount, src), dst)
+  except (KeyError, ZeroDivisionError, TypeError, ValueError):
+    return await ctx.reply("⚠️ Rate data for one of those currencies is currently unavailable.")
+  fmt = f"{result:,.2f}" if dst in _CONVERT_FIAT else f"{result:,.6f}"
+  embed = discord.Embed(title="💱 Live Currency Conversion", colour=discord.Colour.from_rgb(145, 55, 255))
+  embed.add_field(name="From", value=f"**{amount:,.6f} {src.upper()}**" if src not in _CONVERT_FIAT else f"**{amount:,.2f} {src.upper()}**", inline=True)
+  embed.add_field(name="To", value=f"**{fmt} {dst.upper()}**", inline=True)
+  embed.set_footer(text="Market quote from CoinGecko • may be delayed • not a guaranteed exchange rate")
+  await ctx.reply(embed=embed, mention_author=False)
+
+
 # -------------------- Information --------------------
 
 @bot.hybrid_command(description="Check the bot's response latency.")
@@ -5170,8 +5248,49 @@ class OrderFollowupView(discord.ui.View):
     )
     yes.callback = self.accept
     no.callback = self.decline
+    receipt = discord.ui.Button(
+      label="Receipt", style=discord.ButtonStyle.primary,
+      emoji="🧾", custom_id=f"nebula_order_receipt:{order_id}"
+    )
+    vouch = discord.ui.Button(
+      label="Leave Vouch", style=discord.ButtonStyle.secondary,
+      emoji="⭐", custom_id=f"nebula_order_vouch:{order_id}"
+    )
+    receipt.callback = self.show_receipt
+    vouch.callback = self.leave_vouch
     self.add_item(yes)
     self.add_item(no)
+    self.add_item(receipt)
+    self.add_item(vouch)
+
+  async def show_receipt(self, interaction: discord.Interaction):
+    row = db.execute(
+      "SELECT id,item,budget,status,created_at,customer_id FROM shop_orders WHERE id=?",
+      (self.order_id,)
+    ).fetchone()
+    if not row:
+      return await interaction.response.send_message("This order could not be found.", ephemeral=True)
+    oid, item, budget, status, created_at, customer_id = row
+    if interaction.user.id != customer_id:
+      return await interaction.response.send_message("This receipt belongs to another customer.", ephemeral=True)
+    embed = discord.Embed(
+      title=f"🧾 Nebula Shop • Order Receipt #{oid}",
+      colour=discord.Colour.from_rgb(46, 204, 113),
+    )
+    embed.add_field(name="Item", value=str(item)[:500], inline=False)
+    embed.add_field(name="Budget / Price", value=str(budget)[:120], inline=True)
+    embed.add_field(name="Status", value=str(status), inline=True)
+    if created_at:
+      embed.add_field(name="Placed", value=f"<t:{int(created_at)}:F>", inline=False)
+    embed.set_footer(text="Nebula Shop • Verified Order Receipt")
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+  async def leave_vouch(self, interaction: discord.Interaction):
+    await interaction.response.send_message(
+      f"⭐ Thank you for shopping with **Nebula Shop**! To leave a vouch/rating for Order **#{self.order_id}**, use:\n"
+      f"`$orderfeedback {self.order_id} <1-5> <your review>`",
+      ephemeral=True,
+    )
 
   async def accept(self, interaction: discord.Interaction):
     row = db.execute(
@@ -6889,23 +7008,146 @@ async def remember_edited_message(before, after):
   db.commit()
 
 
+def _build_editsnipe_embed(guild_id: int, channel_id: int, rows: list, index: int) -> discord.Embed:
+  message_id, author_id, before_content, edited_at = rows[index - 1]
+  embed = discord.Embed(
+    title=f"✏️ Edited Message {index} • Previous Content",
+    description=before_content or "*Empty message*",
+    colour=discord.Colour.from_rgb(243, 156, 18),
+  )
+  embed.add_field(name="Author", value=f"<@{author_id}>", inline=True)
+  embed.add_field(name="Original message", value=f"[Jump to message](https://discord.com/channels/{guild_id}/{channel_id}/{message_id})", inline=True)
+  embed.add_field(name="Position", value=f"`{index}` of `{len(rows)}`", inline=True)
+  embed.timestamp = discord.utils.utcnow()
+  return embed
+
+
+class EditSnipePagerView(discord.ui.View):
+  """Interactive Back/Next/Refresh/Clear/Close controls for $editsnipe."""
+
+  def __init__(self, author_id: int, guild_id: int, channel, index: int, total: int, *, timeout: float = 180):
+    super().__init__(timeout=timeout)
+    self.author_id = author_id
+    self.guild_id = guild_id
+    self.channel = channel
+    self.index = index
+    self.message = None
+    self._sync_buttons(total)
+
+  def _fetch_rows(self) -> list:
+    return db.execute(
+      "SELECT message_id,author_id,before_content,edited_at FROM edited_message_cache "
+      "WHERE channel_id=? ORDER BY edited_at DESC LIMIT 25",
+      (self.channel.id,)
+    ).fetchall()
+
+  def _sync_buttons(self, total: int) -> None:
+    self.back_btn.disabled = total <= 0 or self.index <= 1
+    self.next_btn.disabled = total <= 0 or self.index >= total
+
+  async def _ensure_author(self, interaction: discord.Interaction) -> bool:
+    if interaction.user.id != self.author_id:
+      await interaction.response.send_message(
+        "⛔ Only the person who ran `$editsnipe` can use these buttons.",
+        ephemeral=True,
+      )
+      return False
+    return True
+
+  async def _update_view(self, interaction: discord.Interaction, new_index: int) -> None:
+    rows = self._fetch_rows()
+    if not rows:
+      for child in self.children:
+        child.disabled = True
+      empty_embed = discord.Embed(
+        title="📭 No Edited Messages Found",
+        description="Edit-snipe history for this channel is now empty.",
+        colour=discord.Colour.from_rgb(243, 156, 18),
+      )
+      return await interaction.response.edit_message(embed=empty_embed, view=self)
+    self.index = max(1, min(new_index, len(rows)))
+    self._sync_buttons(len(rows))
+    embed = _build_editsnipe_embed(self.guild_id, self.channel.id, rows, self.index)
+    await interaction.response.edit_message(embed=embed, view=self)
+
+  @discord.ui.button(label="◀ Back", style=discord.ButtonStyle.secondary)
+  async def back_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    await self._update_view(interaction, self.index - 1)
+
+  @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
+  async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    await self._update_view(interaction, self.index + 1)
+
+  @discord.ui.button(label="🔄 Refresh", style=discord.ButtonStyle.primary)
+  async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    await self._update_view(interaction, self.index)
+
+  @discord.ui.button(label="🗑️ Clear", style=discord.ButtonStyle.danger)
+  async def clear_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    guild = interaction.guild
+    perms = getattr(interaction.user, "guild_permissions", None)
+    if guild is not None and not (getattr(perms, "manage_messages", False) or interaction.user.id == guild.owner_id):
+      return await interaction.response.send_message(
+        "⛔ You need **Manage Messages** permission to clear edit-snipe history.",
+        ephemeral=True,
+      )
+    cur = db.execute("DELETE FROM edited_message_cache WHERE channel_id=?", (self.channel.id,))
+    db.commit()
+    for child in self.children:
+      child.disabled = True
+    cleared_embed = discord.Embed(
+      title="🧹 Edit-Snipe History Cleared",
+      description=f"Removed `{cur.rowcount}` saved edited message(s) in {self.channel.mention}.",
+      colour=discord.Colour.from_rgb(46, 204, 113),
+    )
+    await interaction.response.edit_message(embed=cleared_embed, view=self)
+
+  @discord.ui.button(label="✖️ Close", style=discord.ButtonStyle.secondary)
+  async def close_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    try:
+      await interaction.response.defer()
+      if interaction.message is not None:
+        await interaction.message.delete()
+    except discord.HTTPException:
+      for child in self.children:
+        child.disabled = True
+      if interaction.message is not None:
+        await interaction.message.edit(view=self)
+
+  async def on_timeout(self) -> None:
+    for child in self.children:
+      child.disabled = True
+    if self.message is not None:
+      try:
+        await self.message.edit(view=self)
+      except discord.HTTPException:
+        pass
+
+
 @bot.hybrid_command(name="editsnipe", description="Show the previous content of the latest edited message.")
 @commands.guild_only()
 async def editsnipe(ctx):
-  row = db.execute(
+  rows = db.execute(
     "SELECT message_id,author_id,before_content,edited_at FROM edited_message_cache "
-    "WHERE channel_id=? ORDER BY edited_at DESC LIMIT 1",
+    "WHERE channel_id=? ORDER BY edited_at DESC LIMIT 25",
     (ctx.channel.id,)
-  ).fetchone()
-  if not row:
+  ).fetchall()
+  if not rows:
     return await ctx.reply("No edited messages are saved in this channel.")
-  message_id, author_id, before_content, edited_at = row
-  embed = discord.Embed(title="✏️ Edited Message • Previous Content",
-                        description=before_content or "*Empty message*", colour=discord.Colour.from_rgb(243, 156, 18))
-  embed.add_field(name="Author", value=f"<@{author_id}>", inline=True)
-  embed.add_field(name="Original message", value=f"[Jump to message](https://discord.com/channels/{ctx.guild.id}/{ctx.channel.id}/{message_id})", inline=True)
-  embed.timestamp = discord.utils.utcnow()
-  await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+  embed = _build_editsnipe_embed(ctx.guild.id, ctx.channel.id, rows, 1)
+  view = EditSnipePagerView(ctx.author.id, ctx.guild.id, ctx.channel, 1, len(rows))
+  sent_msg = await ctx.reply(embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
+  view.message = sent_msg
 
 
 
@@ -8232,6 +8474,59 @@ class TicketControlView(discord.ui.View):
     if interaction.user.id != row[0] and not _is_ticket_staff_member(interaction.guild.id, interaction.user):
       return await interaction.response.send_message("Only the ticket owner or staff can rename this ticket.", ephemeral=True)
     await interaction.response.send_modal(TicketRenameModal(interaction.channel))
+
+  @discord.ui.button(label="Summary", style=discord.ButtonStyle.primary, emoji="📋", custom_id="nebula_ticket_summary")
+  async def summary(self, interaction: discord.Interaction, button: discord.ui.Button):
+    row = db.execute("SELECT owner_id,kind FROM tickets WHERE channel_id=?", (interaction.channel.id,)).fetchone()
+    if not row:
+      return await interaction.response.send_message("This is not a registered ticket.", ephemeral=True)
+    if interaction.user.id != row[0] and not _is_ticket_staff_member(interaction.guild.id, interaction.user):
+      return await interaction.response.send_message("Only the ticket owner or staff can summarize this ticket.", ephemeral=True)
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+      msgs = [m async for m in interaction.channel.history(limit=40, oldest_first=True)]
+      transcript_lines = []
+      for m in msgs:
+        text = (m.content or "").strip()
+        if text:
+          transcript_lines.append(f"{m.author.display_name}: {text[:220]}")
+      if not transcript_lines:
+        return await interaction.followup.send("No text messages found to summarize yet.", ephemeral=True)
+      summary_text = await _generate_ai_writer_text(
+        interaction.guild,
+        "\n".join(transcript_lines[-35:]),
+        "Summarize this Discord support/shop ticket concisely in 3-5 bullet points for staff joining late. Do not invent facts or prices.",
+        max_tokens=300,
+      )
+      embed = discord.Embed(
+        title="📋 Ticket Summary",
+        description=summary_text[:3500],
+        colour=discord.Colour.from_rgb(145, 55, 255),
+      )
+      await interaction.followup.send(embed=embed, ephemeral=True)
+    except Exception as exc:
+      await interaction.followup.send(f"⚠️ Couldn't summarize this ticket right now: `{_sanitize_ai_error_text(str(exc), max_len=200)}`", ephemeral=True)
+
+  @discord.ui.button(label="Lock / Unlock", style=discord.ButtonStyle.secondary, emoji="🔐", custom_id="nebula_ticket_lock_toggle")
+  async def lock_toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
+    row = db.execute("SELECT owner_id FROM tickets WHERE channel_id=?", (interaction.channel.id,)).fetchone()
+    if not row:
+      return await interaction.response.send_message("This is not a registered ticket.", ephemeral=True)
+    if not _is_ticket_staff_member(interaction.guild.id, interaction.user):
+      return await interaction.response.send_message("Only authorized staff can lock or unlock this ticket.", ephemeral=True)
+    owner = interaction.guild.get_member(row[0])
+    if owner is None:
+      return await interaction.response.send_message("Ticket owner is no longer in this server.", ephemeral=True)
+    overwrite = interaction.channel.overwrites_for(owner)
+    new_send = True if overwrite.send_messages is False else False
+    overwrite.send_messages = new_send
+    overwrite.view_channel = True
+    try:
+      await interaction.channel.set_permissions(owner, overwrite=overwrite)
+      state_label = "unlocked" if new_send else "locked"
+      await interaction.response.send_message(f"🔐 Ticket **{state_label}** for {owner.mention} by {interaction.user.mention}.")
+    except discord.HTTPException:
+      await interaction.response.send_message("⚠️ Couldn't update ticket permissions.", ephemeral=True)
 
   @discord.ui.button(label="Close", style=discord.ButtonStyle.danger, emoji="🔒", custom_id="nebula_ticket_close")
   async def close(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -12440,6 +12735,7 @@ async def _send_ai_command_reply(ctx: commands.Context, content: str, query_text
 
 
 @bot.hybrid_command(name="ai", description='Ask the configured AI assistant a question.')
+@commands.cooldown(1, 4, commands.BucketType.user)
 async def ai_assistant(ctx, *, question: str):
   if ctx.guild is not None:
     if not ai_server_is_enabled(ctx.guild.id):
@@ -14224,6 +14520,65 @@ async def dashboard_heartbeat_worker():
 
     await asyncio.sleep(30)
 
+def _run_scheduled_sqlite_backup(keep: int = 7) -> str:
+  backup_dir = os.path.join(os.path.dirname(DB_PATH), ".nebula_backups")
+  os.makedirs(backup_dir, exist_ok=True)
+  stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+  dest_path = os.path.join(backup_dir, f"moderation-{stamp}.sqlite3")
+  src_conn = sqlite3.connect(DB_PATH)
+  dst_conn = sqlite3.connect(dest_path)
+  try:
+    src_conn.backup(dst_conn)
+  finally:
+    dst_conn.close()
+    src_conn.close()
+  backups = sorted(
+    f for f in os.listdir(backup_dir)
+    if f.startswith("moderation-") and f.endswith(".sqlite3")
+  )
+  while len(backups) > keep:
+    oldest = backups.pop(0)
+    try:
+      os.remove(os.path.join(backup_dir, oldest))
+    except OSError:
+      pass
+  return dest_path
+
+
+async def auto_backup_worker():
+  await bot.wait_until_ready()
+  while not bot.is_closed():
+    try:
+      saved = await asyncio.to_thread(_run_scheduled_sqlite_backup, 7)
+      print(f"[AUTO BACKUP] Saved SQLite backup: {os.path.basename(saved)}")
+    except Exception as exc:
+      print(f"[AUTO BACKUP ERROR] {type(exc).__name__}: {exc}")
+    await asyncio.sleep(86400)
+
+
+async def _send_startup_health_embed():
+  if not BOT_COMMAND_LOG_CHANNEL_ID:
+    return
+  ch = bot.get_channel(BOT_COMMAND_LOG_CHANNEL_ID)
+  if not isinstance(ch, discord.TextChannel):
+    return
+  try:
+    integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
+    model = (os.getenv("GEMINI_MODEL") or "").strip() or PREFERRED_GEMINI_MODEL
+    embed = discord.Embed(
+      title="🟢 Nebula Manager • Startup Health",
+      colour=discord.Colour.from_rgb(46, 204, 113),
+      timestamp=discord.utils.utcnow(),
+    )
+    embed.add_field(name="Latency", value=f"`{round(bot.latency * 1000)}ms`", inline=True)
+    embed.add_field(name="Servers", value=f"`{len(bot.guilds)}`", inline=True)
+    embed.add_field(name="SQLite", value=f"`{integrity}`", inline=True)
+    embed.add_field(name="Gemini Model", value=f"`{model}`", inline=True)
+    await ch.send(embed=embed)
+  except Exception:
+    pass
+
+
 @bot.event
 async def on_ready():
   # Recover orders created by the previous DM-panel bug. Older submissions
@@ -14293,6 +14648,11 @@ async def on_ready():
     asyncio.create_task(_prewarm_gemini_models())
   if not hasattr(bot, "_dashboard_heartbeat_task") or bot._dashboard_heartbeat_task.done():
     bot._dashboard_heartbeat_task = asyncio.create_task(dashboard_heartbeat_worker())
+  if not hasattr(bot, "_auto_backup_task") or bot._auto_backup_task.done():
+    bot._auto_backup_task = asyncio.create_task(auto_backup_worker())
+  if not getattr(bot, "_startup_health_sent", False):
+    bot._startup_health_sent = True
+    asyncio.create_task(_send_startup_health_embed())
   print(f"Logged in as {bot.user} (ID: {bot.user.id})")
 
 
