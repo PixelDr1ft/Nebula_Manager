@@ -209,18 +209,15 @@ def test_backup_and_db_isolation(bot_mod, tmp_path):
     assert len(tables) >= 69
 
 
-def test_restart_database_and_ticket_recovery(tmp_path):
+def test_restart_database_and_ticket_recovery(tmp_path, monkeypatch):
     """Simulate shutdown/restart against the same isolated SQLite DB and verify persistence."""
     db_file = tmp_path / "restart_recovery.sqlite3"
+    monkeypatch.setenv("BOT_DB_PATH", str(db_file))
     src_text = BOT_PY.read_text(encoding="utf-8")
     marker = 'token = os.getenv("DISCORD_TOKEN")'
     idx = src_text.rfind(marker)
     if idx != -1:
         src_text = src_text[:idx]
-    src_text = src_text.replace(
-        "DB_PATH = _CWD_DB_PATH if os.path.isfile(_CWD_DB_PATH) else _SCRIPT_DB_PATH",
-        f'DB_PATH = r"{db_file}"',
-    )
 
     import types
     mod1 = types.ModuleType("nebula_restart_1")
@@ -927,3 +924,71 @@ def test_bug4_roles_line_boundary_chunking(bot_mod):
     for i in range(80):
         rid_str = str(1500000000000000000 + i)
         assert f"`{rid_str}`" in combined
+
+
+def test_snipe_pager_view_buttons(bot_mod):
+    """Verify SnipePagerView Back/Next/Refresh/Clear/Close buttons and author/permission guards."""
+    import asyncio
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    async def _run():
+        channel = MagicMock(spec=discord.TextChannel)
+        channel.id = 9911223344
+        channel.name = "qa-snipe"
+        channel.mention = "<#9911223344>"
+
+        author = SimpleNamespace(
+            id=111222,
+            mention="<@111222>",
+            display_avatar=SimpleNamespace(url="https://example.com/a.png"),
+            __str__=lambda s: "qauser",
+        )
+        now = datetime.now(timezone.utc)
+        bot_mod._snipe_cache[channel.id] = [
+            {"content": "newest deleted", "author": author, "deleted_at": now, "created_at": now},
+            {"content": "older deleted", "author": author, "deleted_at": now, "created_at": now},
+        ]
+
+        view = bot_mod.SnipePagerView(111222, channel, 1, 2)
+        assert view.back_btn.disabled is True
+        assert view.next_btn.disabled is False
+
+        # Unauthorized user blocked
+        other_inter = MagicMock()
+        other_inter.user = SimpleNamespace(id=999999)
+        other_inter.response = MagicMock(send_message=AsyncMock())
+        await view.next_btn.callback(other_inter)
+        assert other_inter.response.send_message.call_args.kwargs["ephemeral"] is True
+
+        # Next -> position 2
+        inter = MagicMock()
+        inter.user = SimpleNamespace(id=111222, guild_permissions=discord.Permissions(manage_messages=True))
+        inter.guild = SimpleNamespace(owner_id=111222)
+        inter.response = MagicMock(edit_message=AsyncMock(), send_message=AsyncMock(), defer=AsyncMock())
+        inter.message = MagicMock(delete=AsyncMock())
+        await view.next_btn.callback(inter)
+        assert view.index == 2
+        assert view.back_btn.disabled is False
+        assert view.next_btn.disabled is True
+
+        # Back -> position 1
+        await view.back_btn.callback(inter)
+        assert view.index == 1
+        assert view.back_btn.disabled is True
+
+        # Refresh -> stays at 1
+        await view.refresh_btn.callback(inter)
+        assert view.index == 1
+
+        # Clear -> empties channel cache & disables buttons
+        await view.clear_btn.callback(inter)
+        assert channel.id not in bot_mod._snipe_cache
+        assert all(c.disabled for c in view.children)
+
+        # Close -> deletes message
+        await view.close_btn.callback(inter)
+        assert inter.message.delete.called
+
+    asyncio.run(_run())

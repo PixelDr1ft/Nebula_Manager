@@ -6571,6 +6571,159 @@ async def remember_deleted_message(message):
   del _snipe_cache[message.channel.id][50:]
 
 
+def _build_snipe_embed(channel, history: list[dict], index: int) -> discord.Embed:
+  item = history[index - 1]
+  content = item["content"] or "*No text content*"
+
+  embed = discord.Embed(
+    title=f"Deleted message {index}",
+    description=content[:4000],
+    color=discord.Colour.from_rgb(145, 55, 255),
+    timestamp=item["deleted_at"],
+  )
+  author = item["author"]
+  embed.set_author(name=str(author), icon_url=author.display_avatar.url)
+
+  created_at = item.get("created_at")
+  deleted_at = item["deleted_at"]
+  embed.add_field(
+    name="👤 Message information",
+    value=(
+      f"**Author**\n{author.mention} · `{author.id}`\n\n"
+      f"**Channel**\n{channel.mention}\n\n"
+      f"**Saved in this channel**\n`{len(history)}` messages"
+    ),
+    inline=False,
+  )
+
+  # Discord relative timestamps update automatically in clients as time passes.
+  sent_timestamp = int(created_at.timestamp()) if created_at else None
+  deleted_timestamp = int(deleted_at.timestamp())
+  timestamp_lines = []
+  if sent_timestamp is not None:
+    timestamp_lines.append(
+      f"**Sent:** <t:{sent_timestamp}:F> · <t:{sent_timestamp}:R>"
+    )
+  timestamp_lines.append(
+    f"**Deleted:** <t:{deleted_timestamp}:F> · <t:{deleted_timestamp}:R>"
+  )
+  embed.add_field(
+    name="Timestamps",
+    value="\n".join(timestamp_lines),
+    inline=False,
+  )
+  embed.add_field(
+    name="📚 Snipe details",
+    value=f"**Snipe position:** `{index}` of `{len(history)}`",
+    inline=False,
+  )
+  embed.set_footer(text=f"{channel.name} • Newest = 1 • Snipe history is temporary")
+  return embed
+
+
+class SnipePagerView(discord.ui.View):
+  """Interactive Back/Next/Refresh/Clear/Close controls for $snipe."""
+
+  def __init__(self, author_id: int, channel, index: int, total: int, *, timeout: float = 180):
+    super().__init__(timeout=timeout)
+    self.author_id = author_id
+    self.channel = channel
+    self.index = index
+    self.message = None
+    self._sync_buttons(total)
+
+  def _sync_buttons(self, total: int) -> None:
+    self.back_btn.disabled = total <= 0 or self.index <= 1
+    self.next_btn.disabled = total <= 0 or self.index >= total
+
+  async def _ensure_author(self, interaction: discord.Interaction) -> bool:
+    if interaction.user.id != self.author_id:
+      await interaction.response.send_message(
+        "⛔ Only the person who ran `$snipe` can use these buttons.",
+        ephemeral=True,
+      )
+      return False
+    return True
+
+  async def _update_view(self, interaction: discord.Interaction, new_index: int) -> None:
+    history = _snipe_cache.get(self.channel.id, [])
+    if not history:
+      for child in self.children:
+        child.disabled = True
+      empty_embed = discord.Embed(
+        title="📭 No Deleted Messages Found",
+        description="Snipe history for this channel is now empty.",
+        color=discord.Colour.from_rgb(145, 55, 255),
+      )
+      return await interaction.response.edit_message(embed=empty_embed, view=self)
+    self.index = max(1, min(new_index, len(history)))
+    self._sync_buttons(len(history))
+    embed = _build_snipe_embed(self.channel, history, self.index)
+    await interaction.response.edit_message(embed=embed, view=self)
+
+  @discord.ui.button(label="◀ Back", style=discord.ButtonStyle.secondary)
+  async def back_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    await self._update_view(interaction, self.index - 1)
+
+  @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
+  async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    await self._update_view(interaction, self.index + 1)
+
+  @discord.ui.button(label="🔄 Refresh", style=discord.ButtonStyle.primary)
+  async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    await self._update_view(interaction, self.index)
+
+  @discord.ui.button(label="🗑️ Clear", style=discord.ButtonStyle.danger)
+  async def clear_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    guild = interaction.guild
+    perms = getattr(interaction.user, "guild_permissions", None)
+    if guild is not None and not (getattr(perms, "manage_messages", False) or interaction.user.id == guild.owner_id):
+      return await interaction.response.send_message(
+        "⛔ You need **Manage Messages** permission to clear snipe history.",
+        ephemeral=True,
+      )
+    removed = len(_snipe_cache.pop(self.channel.id, []))
+    for child in self.children:
+      child.disabled = True
+    cleared_embed = discord.Embed(
+      title="🧹 Channel Snipe History Cleared",
+      description=f"Removed `{removed}` saved deleted message(s) in {self.channel.mention}.",
+      color=discord.Colour.from_rgb(46, 204, 113),
+    )
+    await interaction.response.edit_message(embed=cleared_embed, view=self)
+
+  @discord.ui.button(label="✖️ Close", style=discord.ButtonStyle.secondary)
+  async def close_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    try:
+      await interaction.response.defer()
+      if interaction.message is not None:
+        await interaction.message.delete()
+    except discord.HTTPException:
+      for child in self.children:
+        child.disabled = True
+      if interaction.message is not None:
+        await interaction.message.edit(view=self)
+
+  async def on_timeout(self) -> None:
+    for child in self.children:
+      child.disabled = True
+    if self.message is not None:
+      try:
+        await self.message.edit(view=self)
+      except discord.HTTPException:
+        pass
+
+
 async def send_snipe(ctx, index: int = 1):
   history = _snipe_cache.get(ctx.channel.id, [])
   if index < 1 or index > len(history):
@@ -6635,60 +6788,16 @@ async def send_snipe(ctx, index: int = 1):
       allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False, replied_user=True),
     )
 
-  item = history[index - 1]
-  content = item["content"] or "*No text content*"
-
-  embed = discord.Embed(
-    title=f"Deleted message {index}",
-    description=content[:4000],
-    color=discord.Colour.from_rgb(145, 55, 255),
-    timestamp=item["deleted_at"],
-  )
-  author = item["author"]
-  embed.set_author(name=str(author), icon_url=author.display_avatar.url)
-
-  created_at = item.get("created_at")
-  deleted_at = item["deleted_at"]
-  channel = ctx.channel
-  embed.add_field(
-    name="👤 Message information",
-    value=(
-      f"**Author**\n{author.mention} · `{author.id}`\n\n"
-      f"**Channel**\n{channel.mention}\n\n"
-      f"**Saved in this channel**\n`{len(history)}` messages"
-    ),
-    inline=False,
-  )
-
-  # Discord relative timestamps update automatically in clients as time passes.
-  sent_timestamp = int(created_at.timestamp()) if created_at else None
-  deleted_timestamp = int(deleted_at.timestamp())
-  timestamp_lines = []
-  if sent_timestamp is not None:
-    timestamp_lines.append(
-      f"**Sent:** <t:{sent_timestamp}:F> · <t:{sent_timestamp}:R>"
-    )
-  timestamp_lines.append(
-    f"**Deleted:** <t:{deleted_timestamp}:F> · <t:{deleted_timestamp}:R>"
-  )
-  embed.add_field(
-    name="Timestamps",
-    value="\n".join(timestamp_lines),
-    inline=False,
-  )
-  embed.add_field(
-    name="📚 Snipe details",
-    value=f"**Snipe position:** `{index}` of `{len(history)}`",
-    inline=False,
-  )
-  embed.set_footer(text=f"{channel.name} • Newest = 1 • Snipe history is temporary")
-
   # Reply to the command with a real reply notification; no separate mention message.
-  await ctx.reply(
+  embed = _build_snipe_embed(ctx.channel, history, index)
+  view = SnipePagerView(ctx.author.id, ctx.channel, index, len(history))
+  sent_msg = await ctx.reply(
     embed=embed,
+    view=view,
     mention_author=True,
     allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False, replied_user=True),
   )
+  view.message = sent_msg
 
 
 @bot.hybrid_command(description='Show a deleted message by its position; 1 is the newest.')
