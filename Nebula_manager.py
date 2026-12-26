@@ -49,7 +49,8 @@ PREFIX = "$"
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _CWD_DB_PATH = os.path.abspath("moderation.sqlite3")
 _SCRIPT_DB_PATH = os.path.join(_SCRIPT_DIR, "moderation.sqlite3")
-DB_PATH = _CWD_DB_PATH if os.path.isfile(_CWD_DB_PATH) else _SCRIPT_DB_PATH
+_ENV_DB_PATH = (os.getenv("BOT_DB_PATH") or "").strip()
+DB_PATH = os.path.abspath(_ENV_DB_PATH) if _ENV_DB_PATH else (_CWD_DB_PATH if os.path.isfile(_CWD_DB_PATH) else _SCRIPT_DB_PATH)
 START_TIME = time.time()
 BOT_COMMAND_LOG_CHANNEL_ID = 1578838013050359929
 DEFAULT_WELCOME_ROLE_ID = 1523349331271356450
@@ -2174,9 +2175,21 @@ async def anai(ctx, *, prompt: str):
 @commands.guild_only()
 async def roles(ctx):
   lines = [f"{role.mention} — `{role.id}`" for role in reversed(ctx.guild.roles) if not role.is_default()]
-  text_value = "\n".join(lines) or "No roles found."
-  for start in range(0,len(text_value),1900):
-    await ctx.send(text_value[start:start+1900],allowed_mentions=discord.AllowedMentions.none())
+  if not lines:
+    return await ctx.send("No roles found.", allowed_mentions=discord.AllowedMentions.none())
+  chunk = []
+  chunk_len = 0
+  for line in lines:
+    add_len = len(line) + (1 if chunk else 0)
+    if chunk and chunk_len + add_len > 1900:
+      await ctx.send("\n".join(chunk), allowed_mentions=discord.AllowedMentions.none())
+      chunk = [line]
+      chunk_len = len(line)
+    else:
+      chunk.append(line)
+      chunk_len += add_len
+  if chunk:
+    await ctx.send("\n".join(chunk), allowed_mentions=discord.AllowedMentions.none())
 
 
 @discord.app_commands.describe(member='The server member this command applies to.')
@@ -2543,7 +2556,7 @@ async def ping(ctx):
 
 @bot.hybrid_command(description='Show bot information and uptime details.')
 async def botinfo(ctx):
-  await ctx.reply(f"**Nebula Manager**\nPrefix: `${PREFIX}`\nServers: {len(bot.guilds)}\nLibrary: discord.py")
+  await ctx.reply(f"**Nebula Manager**\nPrefix: `{PREFIX}`\nServers: {len(bot.guilds)}\nLibrary: discord.py")
 
 
 @bot.hybrid_command(description='Show information about this server.')

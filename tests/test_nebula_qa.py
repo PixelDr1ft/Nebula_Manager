@@ -812,3 +812,118 @@ def test_gemini_geo_restriction_vs_bad_request_and_live_probe(bot_mod):
     geo_exc.response = MagicMock(status_code=400, text='{"error":{"code":400,"message":"User location is not supported for the API use.","status":"FAILED_PRECONDITION"}}')
     geo_exc.response.json.return_value = geo_body
     assert "user location is not supported" in bot_mod._format_ai_structured_error(geo_exc).casefold()
+
+
+def test_bug1_bot_db_path_env_and_default_fallback(tmp_path, monkeypatch):
+    """BUG-1: Verify BOT_DB_PATH selects disposable QA SQLite DB and preserves moderation.sqlite3 default."""
+    import importlib.util
+    import shutil
+    import sqlite3
+    from discord.ext import commands
+
+    cwd_dir = tmp_path / "cwd"
+    cwd_dir.mkdir()
+    default_db = cwd_dir / "moderation.sqlite3"
+    default_db.write_bytes(b"")
+    qa_db = tmp_path / "qa_custom.sqlite3"
+    qa_backup = tmp_path / "qa_custom_backup.sqlite3"
+
+    def _load(env_db_path):
+        old_cwd = os.getcwd()
+        old_tok = os.environ.get("DISCORD_TOKEN")
+        old_db = os.environ.get("BOT_DB_PATH")
+        orig_run = commands.Bot.run
+        os.chdir(cwd_dir)
+        os.environ["DISCORD_TOKEN"] = "TEST_ONLY_DUMMY_TOKEN"
+        if env_db_path is None:
+            os.environ.pop("BOT_DB_PATH", None)
+        else:
+            os.environ["BOT_DB_PATH"] = str(env_db_path)
+        commands.Bot.run = lambda *a, **kw: None
+        try:
+            spec = importlib.util.spec_from_file_location("nebula_bug1_test", str(BOT_PY))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+        finally:
+            commands.Bot.run = orig_run
+            os.chdir(old_cwd)
+            if old_tok is None:
+                os.environ.pop("DISCORD_TOKEN", None)
+            else:
+                os.environ["DISCORD_TOKEN"] = old_tok
+            if old_db is None:
+                os.environ.pop("BOT_DB_PATH", None)
+            else:
+                os.environ["BOT_DB_PATH"] = old_db
+
+    # Explicit BOT_DB_PATH uses disposable qa_db and leaves default_db untouched
+    mod_qa = _load(qa_db)
+    assert pathlib.Path(mod_qa.DB_PATH).resolve() == qa_db.resolve()
+    mod_qa.set_ai_enabled(424242, False)
+    mod_qa.db.commit()
+    src = sqlite3.connect(qa_db)
+    dst = sqlite3.connect(qa_backup)
+    src.backup(dst)
+    dst.close()
+    src.close()
+    mod_qa.db.close()
+    assert default_db.stat().st_size == 0
+
+    # Backup & restore verification
+    qa_db.unlink()
+    shutil.copy2(qa_backup, qa_db)
+    mod_qa2 = _load(qa_db)
+    assert mod_qa2.ai_server_is_enabled(424242) is False
+    assert mod_qa2.db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    mod_qa2.db.close()
+
+    # Absent BOT_DB_PATH falls back to moderation.sqlite3
+    mod_default = _load(None)
+    assert pathlib.Path(mod_default.DB_PATH).resolve() == default_db.resolve()
+    mod_default.db.close()
+
+
+def test_bug3_botinfo_single_dollar_prefix(bot_mod):
+    """BUG-3: Verify $botinfo / /botinfo renders Prefix: `$` without double dollar."""
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    ctx = MagicMock()
+    ctx.reply = AsyncMock()
+    asyncio.run(bot_mod.botinfo.callback(ctx))
+    sent = ctx.reply.call_args.args[0]
+    assert "Prefix: `$`" in sent
+    assert "$$" not in sent
+
+
+def test_bug4_roles_line_boundary_chunking(bot_mod):
+    """BUG-4: Verify $roles and /roles never split role IDs or backticks across 1900-char chunks."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    fake_roles = []
+    for i in range(80):
+        rid = 1500000000000000000 + i
+        fake_roles.append(SimpleNamespace(id=rid, mention=f"<@&{rid}>", is_default=lambda: False))
+
+    guild = MagicMock()
+    guild.roles = fake_roles
+    ctx = MagicMock()
+    ctx.guild = guild
+    ctx.send = AsyncMock()
+
+    asyncio.run(bot_mod.roles.callback(ctx))
+    chunks = [call.args[0] for call in ctx.send.call_args_list]
+    assert len(chunks) >= 2
+    for ch in chunks:
+        assert len(ch) <= 1900
+        assert ch.count("`") % 2 == 0
+    for call in ctx.send.call_args_list:
+        am = call.kwargs["allowed_mentions"]
+        assert am.everyone is False and am.roles is False and am.users is False
+    combined = "\n".join(chunks)
+    for i in range(80):
+        rid_str = str(1500000000000000000 + i)
+        assert f"`{rid_str}`" in combined
