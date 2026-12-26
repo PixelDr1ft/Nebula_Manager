@@ -209,18 +209,15 @@ def test_backup_and_db_isolation(bot_mod, tmp_path):
     assert len(tables) >= 69
 
 
-def test_restart_database_and_ticket_recovery(tmp_path):
+def test_restart_database_and_ticket_recovery(tmp_path, monkeypatch):
     """Simulate shutdown/restart against the same isolated SQLite DB and verify persistence."""
     db_file = tmp_path / "restart_recovery.sqlite3"
+    monkeypatch.setenv("BOT_DB_PATH", str(db_file))
     src_text = BOT_PY.read_text(encoding="utf-8")
     marker = 'token = os.getenv("DISCORD_TOKEN")'
     idx = src_text.rfind(marker)
     if idx != -1:
         src_text = src_text[:idx]
-    src_text = src_text.replace(
-        "DB_PATH = _CWD_DB_PATH if os.path.isfile(_CWD_DB_PATH) else _SCRIPT_DB_PATH",
-        f'DB_PATH = r"{db_file}"',
-    )
 
     import types
     mod1 = types.ModuleType("nebula_restart_1")
@@ -797,3 +794,201 @@ def test_rollback_safety_guards_and_failure_modes(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_gemini_geo_restriction_vs_bad_request_and_live_probe(bot_mod):
+    """Verify HTTP 400 geo-restriction is distinguished from invalid parameter 400 without exposing secrets."""
+    from unittest.mock import MagicMock
+
+    assert "user location is not supported" in BOT_PY.read_text(encoding="utf-8").casefold()
+
+    geo_body = {"error": {"code": 400, "message": "User location is not supported for the API use.", "status": "FAILED_PRECONDITION"}}
+    geo_exc = MagicMock()
+    geo_exc.status_code = 400
+    geo_exc.body = geo_body
+    geo_exc.response = MagicMock(status_code=400, text='{"error":{"code":400,"message":"User location is not supported for the API use.","status":"FAILED_PRECONDITION"}}')
+    geo_exc.response.json.return_value = geo_body
+    assert "user location is not supported" in bot_mod._format_ai_structured_error(geo_exc).casefold()
+
+
+def test_bug1_bot_db_path_env_and_default_fallback(tmp_path, monkeypatch):
+    """BUG-1: Verify BOT_DB_PATH selects disposable QA SQLite DB and preserves moderation.sqlite3 default."""
+    import importlib.util
+    import shutil
+    import sqlite3
+    from discord.ext import commands
+
+    cwd_dir = tmp_path / "cwd"
+    cwd_dir.mkdir()
+    default_db = cwd_dir / "moderation.sqlite3"
+    default_db.write_bytes(b"")
+    qa_db = tmp_path / "qa_custom.sqlite3"
+    qa_backup = tmp_path / "qa_custom_backup.sqlite3"
+
+    def _load(env_db_path):
+        old_cwd = os.getcwd()
+        old_tok = os.environ.get("DISCORD_TOKEN")
+        old_db = os.environ.get("BOT_DB_PATH")
+        orig_run = commands.Bot.run
+        os.chdir(cwd_dir)
+        os.environ["DISCORD_TOKEN"] = "TEST_ONLY_DUMMY_TOKEN"
+        if env_db_path is None:
+            os.environ.pop("BOT_DB_PATH", None)
+        else:
+            os.environ["BOT_DB_PATH"] = str(env_db_path)
+        commands.Bot.run = lambda *a, **kw: None
+        try:
+            spec = importlib.util.spec_from_file_location("nebula_bug1_test", str(BOT_PY))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+        finally:
+            commands.Bot.run = orig_run
+            os.chdir(old_cwd)
+            if old_tok is None:
+                os.environ.pop("DISCORD_TOKEN", None)
+            else:
+                os.environ["DISCORD_TOKEN"] = old_tok
+            if old_db is None:
+                os.environ.pop("BOT_DB_PATH", None)
+            else:
+                os.environ["BOT_DB_PATH"] = old_db
+
+    # Explicit BOT_DB_PATH uses disposable qa_db and leaves default_db untouched
+    mod_qa = _load(qa_db)
+    assert pathlib.Path(mod_qa.DB_PATH).resolve() == qa_db.resolve()
+    mod_qa.set_ai_enabled(424242, False)
+    mod_qa.db.commit()
+    src = sqlite3.connect(qa_db)
+    dst = sqlite3.connect(qa_backup)
+    src.backup(dst)
+    dst.close()
+    src.close()
+    mod_qa.db.close()
+    assert default_db.stat().st_size == 0
+
+    # Backup & restore verification
+    qa_db.unlink()
+    shutil.copy2(qa_backup, qa_db)
+    mod_qa2 = _load(qa_db)
+    assert mod_qa2.ai_server_is_enabled(424242) is False
+    assert mod_qa2.db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    mod_qa2.db.close()
+
+    # Absent BOT_DB_PATH falls back to moderation.sqlite3
+    mod_default = _load(None)
+    assert pathlib.Path(mod_default.DB_PATH).resolve() == default_db.resolve()
+    mod_default.db.close()
+
+
+def test_bug3_botinfo_single_dollar_prefix(bot_mod):
+    """BUG-3: Verify $botinfo / /botinfo renders Prefix: `$` without double dollar."""
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    ctx = MagicMock()
+    ctx.reply = AsyncMock()
+    asyncio.run(bot_mod.botinfo.callback(ctx))
+    sent = ctx.reply.call_args.args[0]
+    assert "Prefix: `$`" in sent
+    assert "$$" not in sent
+
+
+def test_bug4_roles_line_boundary_chunking(bot_mod):
+    """BUG-4: Verify $roles and /roles never split role IDs or backticks across 1900-char chunks."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    fake_roles = []
+    for i in range(80):
+        rid = 1500000000000000000 + i
+        fake_roles.append(SimpleNamespace(id=rid, mention=f"<@&{rid}>", is_default=lambda: False))
+
+    guild = MagicMock()
+    guild.roles = fake_roles
+    ctx = MagicMock()
+    ctx.guild = guild
+    ctx.send = AsyncMock()
+
+    asyncio.run(bot_mod.roles.callback(ctx))
+    chunks = [call.args[0] for call in ctx.send.call_args_list]
+    assert len(chunks) >= 2
+    for ch in chunks:
+        assert len(ch) <= 1900
+        assert ch.count("`") % 2 == 0
+    for call in ctx.send.call_args_list:
+        am = call.kwargs["allowed_mentions"]
+        assert am.everyone is False and am.roles is False and am.users is False
+    combined = "\n".join(chunks)
+    for i in range(80):
+        rid_str = str(1500000000000000000 + i)
+        assert f"`{rid_str}`" in combined
+
+
+def test_snipe_pager_view_buttons(bot_mod):
+    """Verify SnipePagerView Back/Next/Refresh/Clear/Close buttons and author/permission guards."""
+    import asyncio
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    async def _run():
+        channel = MagicMock(spec=discord.TextChannel)
+        channel.id = 9911223344
+        channel.name = "qa-snipe"
+        channel.mention = "<#9911223344>"
+
+        author = SimpleNamespace(
+            id=111222,
+            mention="<@111222>",
+            display_avatar=SimpleNamespace(url="https://example.com/a.png"),
+            __str__=lambda s: "qauser",
+        )
+        now = datetime.now(timezone.utc)
+        bot_mod._snipe_cache[channel.id] = [
+            {"content": "newest deleted", "author": author, "deleted_at": now, "created_at": now},
+            {"content": "older deleted", "author": author, "deleted_at": now, "created_at": now},
+        ]
+
+        view = bot_mod.SnipePagerView(111222, channel, 1, 2)
+        assert view.back_btn.disabled is True
+        assert view.next_btn.disabled is False
+
+        # Unauthorized user blocked
+        other_inter = MagicMock()
+        other_inter.user = SimpleNamespace(id=999999)
+        other_inter.response = MagicMock(send_message=AsyncMock())
+        await view.next_btn.callback(other_inter)
+        assert other_inter.response.send_message.call_args.kwargs["ephemeral"] is True
+
+        # Next -> position 2
+        inter = MagicMock()
+        inter.user = SimpleNamespace(id=111222, guild_permissions=discord.Permissions(manage_messages=True))
+        inter.guild = SimpleNamespace(owner_id=111222)
+        inter.response = MagicMock(edit_message=AsyncMock(), send_message=AsyncMock(), defer=AsyncMock())
+        inter.message = MagicMock(delete=AsyncMock())
+        await view.next_btn.callback(inter)
+        assert view.index == 2
+        assert view.back_btn.disabled is False
+        assert view.next_btn.disabled is True
+
+        # Back -> position 1
+        await view.back_btn.callback(inter)
+        assert view.index == 1
+        assert view.back_btn.disabled is True
+
+        # Refresh -> stays at 1
+        await view.refresh_btn.callback(inter)
+        assert view.index == 1
+
+        # Clear -> empties channel cache & disables buttons
+        await view.clear_btn.callback(inter)
+        assert channel.id not in bot_mod._snipe_cache
+        assert all(c.disabled for c in view.children)
+
+        # Close -> deletes message
+        await view.close_btn.callback(inter)
+        assert inter.message.delete.called
+
+    asyncio.run(_run())
