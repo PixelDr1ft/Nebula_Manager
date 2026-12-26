@@ -312,12 +312,8 @@ def test_non_command_gemini_integrations(bot_mod, monkeypatch):
 
     asyncio.run(bot_mod._prewarm_gemini_models())
 
-    monkeypatch.setattr(bot_mod, "_generate_ai_writer_text", AsyncMock(return_value="Hello! Staff will be right with you."))
+    assert not hasattr(bot_mod, "_send_ai_ticket_greeting")
     ctx = _make_ctx(bot_mod)
-    bot_mod.set_ai_enabled(ctx.guild.id, True)
-    customer = SimpleNamespace(display_name="Buyer", name="buyer", mention="<@123>")
-    asyncio.run(bot_mod._send_ai_ticket_greeting(ctx.guild, ctx.channel, customer, "Order", "Nitro", "$5", "fast"))
-    assert ctx.channel.send.called
 
     bad_call = SimpleNamespace(function=SimpleNamespace(arguments="{not-valid-json"))
     fake_client = MagicMock()

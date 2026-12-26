@@ -7917,10 +7917,6 @@ async def create_ticket_channel_from_form(interaction, kind, item, budget, notes
     # The channel and welcome already exist; do not report creation failure.
     print(f"Ticket success response failed for channel {channel.id}: {type(response_exc).__name__}: {response_exc}")
 
-  await _send_ai_ticket_greeting(
-    guild, channel, interaction.user, kind, item, budget, notes
-  )
-
 
 
 
@@ -11993,50 +11989,6 @@ async def _generate_ai_writer_text(
     system_override=system_prompt,
     max_tokens=max_tokens,
   )
-
-
-async def _send_ai_ticket_greeting(
-  guild: Optional[discord.Guild],
-  channel,
-  customer: Optional[discord.abc.User],
-  kind: str,
-  item: str,
-  budget: str,
-  notes: str,
-) -> None:
-  """Post an optional AI-assisted customer first-reply helper inside newly opened tickets."""
-  if BOT_FORCE_STOPPED or guild is None or channel is None:
-    return
-  if not ai_is_enabled(guild.id, channel):
-    return
-  if not (os.getenv("GEMINI_API_KEY") or "").strip():
-    return
-
-  customer_name = re.sub(r"[\r\n`]+", " ", str(getattr(customer, "display_name", None) or getattr(customer, "name", None) or "there")).strip()[:48]
-  greeting_sys = (
-    "You are Nebula Manager greeting a customer right after they opened a ticket in Nebula Shop. "
-    "Write a friendly, concise 2–4 line response (under 600 characters) tailored to their ticket details: "
-    "greet them by name, acknowledge what they requested, give 2 short practical tips or details they can confirm while waiting for staff, "
-    "and remind them never to share passwords or sensitive account details. "
-    "Do NOT invent prices, staff availability, or guarantees."
-  )
-  ticket_prompt = (
-    f"Customer: {customer_name}\n"
-    f"Ticket Type: {kind}\n"
-    f"Request/Item: {(item or 'Not provided')[:250]}\n"
-    f"Budget/Order ID: {(budget or 'Not provided')[:150]}\n"
-    f"Notes: {(notes or 'None')[:350]}"
-  )
-  try:
-    greeting_text = await _generate_ai_writer_text(guild, ticket_prompt, greeting_sys, max_tokens=240)
-    cleaned = (greeting_text or "").strip()
-    if cleaned and "not configured yet" not in cleaned.casefold():
-      await channel.send(
-        cleaned[:1200],
-        allowed_mentions=discord.AllowedMentions.none(),
-      )
-  except Exception as exc:
-    print(f"[TICKET AI GREETING SKIPPED] channel={getattr(channel, 'id', '?')}: {type(exc).__name__}: {_sanitize_ai_error_text(str(exc))}")
 
 
 async def _get_referenced_message_text(message: Optional[discord.Message]) -> str:
