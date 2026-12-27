@@ -15132,6 +15132,109 @@ async def auto_backup_worker():
     await asyncio.sleep(86400)
 
 
+def _build_health_embed(guild: Optional[discord.Guild] = None, *, startup: bool = False) -> discord.Embed:
+  """Build a live bot health embed shared by startup reporting and $health."""
+  try:
+    integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
+  except Exception as exc:
+    integrity = f"error ({type(exc).__name__})"
+  try:
+    db_size_kb = os.path.getsize(DB_PATH) / 1024.0
+    db_size_label = f"{db_size_kb / 1024:.2f} MB" if db_size_kb >= 1024 else f"{db_size_kb:.0f} KB"
+  except OSError:
+    db_size_label = "unknown"
+
+  latest_backup = "None yet"
+  try:
+    backup_dir = Path(DB_PATH).resolve().parent / ".nebula_backups"
+    if backup_dir.is_dir():
+      backups = sorted(backup_dir.glob("*.sqlite3"), key=lambda p: p.stat().st_mtime, reverse=True)
+      if backups:
+        latest_backup = backups[0].name
+  except OSError:
+    pass
+
+  raw_latency = getattr(bot, "latency", 0.0)
+  latency_ms = "N/A" if (raw_latency is None or math.isnan(raw_latency) or math.isinf(raw_latency)) else f"{round(raw_latency * 1000)}ms"
+  up_sec = max(0, int(time.time() - START_TIME))
+  days, rem = divmod(up_sec, 86400)
+  hours, rem = divmod(rem, 3600)
+  mins, secs = divmod(rem, 60)
+  uptime_label = f"{days}d {hours}h {mins}m {secs}s" if days else f"{hours}h {mins}m {secs}s"
+
+  model = (os.getenv("GEMINI_MODEL") or "").strip() or PREFERRED_GEMINI_MODEL
+  gemini_key_set = bool((os.getenv("GEMINI_API_KEY") or "").strip())
+  gemini_status = f"`{model}` ({'Key set' if gemini_key_set else 'No key'})"
+
+  is_ok = str(integrity).lower() == "ok" and not BOT_FORCE_STOPPED
+  colour = discord.Colour.from_rgb(46, 204, 113) if is_ok else discord.Colour.from_rgb(243, 156, 18)
+  title = "🟢 Nebula Manager • Startup Health" if startup else ("🟢 Nebula Manager • System Health" if is_ok else "🟡 Nebula Manager • System Health")
+
+  embed = discord.Embed(title=title, colour=colour, timestamp=discord.utils.utcnow())
+  embed.add_field(name="📡 Latency", value=f"`{latency_ms}`", inline=True)
+  embed.add_field(name="⏱️ Uptime", value=f"`{uptime_label}`", inline=True)
+  embed.add_field(name="🌐 Servers", value=f"`{len(bot.guilds)}`", inline=True)
+  embed.add_field(name="🗄️ SQLite", value=f"`{integrity}` • `{db_size_label}`", inline=True)
+  embed.add_field(name="💾 Latest Backup", value=f"`{latest_backup}`", inline=True)
+  embed.add_field(name="🤖 Gemini AI", value=gemini_status, inline=True)
+  if guild is not None:
+    try:
+      open_tickets = db.execute("SELECT COUNT(*) FROM tickets WHERE guild_id=?", (guild.id,)).fetchone()[0]
+      active_orders = db.execute("SELECT COUNT(*) FROM shop_orders WHERE guild_id=? AND status NOT IN ('Completed','Cancelled')", (guild.id,)).fetchone()[0]
+      embed.add_field(name="🎫 Open Tickets", value=f"`{open_tickets}`", inline=True)
+      embed.add_field(name="🛒 Active Orders", value=f"`{active_orders}`", inline=True)
+    except Exception:
+      pass
+  embed.add_field(name="⚙️ Mode", value="`Force-stopped`" if BOT_FORCE_STOPPED else "`Active`", inline=True)
+  embed.set_footer(text=f"Nebula Manager • Python {os.sys.version.split()[0]} • discord.py {discord.__version__}")
+  return embed
+
+
+class HealthRefreshView(discord.ui.View):
+  """Interactive Refresh & Close buttons for $health."""
+  def __init__(self, author_id: int, guild: Optional[discord.Guild], *, timeout: float = 180):
+    super().__init__(timeout=timeout)
+    self.author_id = author_id
+    self.guild = guild
+    self.message = None
+
+  @discord.ui.button(label="🔄 Refresh", style=discord.ButtonStyle.primary)
+  async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if interaction.user.id != self.author_id:
+      return await interaction.response.send_message("⛔ Only the person who ran `$health` can refresh it.", ephemeral=True)
+    await interaction.response.edit_message(embed=_build_health_embed(self.guild), view=self)
+
+  @discord.ui.button(label="✖️ Close", style=discord.ButtonStyle.secondary)
+  async def close_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if interaction.user.id != self.author_id:
+      return await interaction.response.send_message("⛔ Only the person who ran `$health` can close it.", ephemeral=True)
+    try:
+      await interaction.response.defer()
+      if interaction.message is not None:
+        await interaction.message.delete()
+    except discord.HTTPException:
+      pass
+
+  async def on_timeout(self) -> None:
+    for child in self.children:
+      child.disabled = True
+    if self.message is not None:
+      try:
+        await self.message.edit(view=self)
+      except discord.HTTPException:
+        pass
+
+
+@bot.command(name="health", help="Show live bot, SQLite, backup, and Gemini AI health diagnostics.")
+async def health_command(ctx):
+  if ctx.guild is not None:
+    await ensure_mod(ctx, "manage_guild")
+  embed = _build_health_embed(ctx.guild)
+  view = HealthRefreshView(ctx.author.id, ctx.guild)
+  sent = await ctx.reply(embed=embed, view=view, mention_author=False)
+  view.message = sent
+
+
 async def _send_startup_health_embed():
   if not BOT_COMMAND_LOG_CHANNEL_ID:
     return
@@ -15139,18 +15242,7 @@ async def _send_startup_health_embed():
   if not isinstance(ch, discord.TextChannel):
     return
   try:
-    integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
-    model = (os.getenv("GEMINI_MODEL") or "").strip() or PREFERRED_GEMINI_MODEL
-    embed = discord.Embed(
-      title="🟢 Nebula Manager • Startup Health",
-      colour=discord.Colour.from_rgb(46, 204, 113),
-      timestamp=discord.utils.utcnow(),
-    )
-    embed.add_field(name="Latency", value=f"`{round(bot.latency * 1000)}ms`", inline=True)
-    embed.add_field(name="Servers", value=f"`{len(bot.guilds)}`", inline=True)
-    embed.add_field(name="SQLite", value=f"`{integrity}`", inline=True)
-    embed.add_field(name="Gemini Model", value=f"`{model}`", inline=True)
-    await ch.send(embed=embed)
+    await ch.send(embed=_build_health_embed(getattr(ch, "guild", None), startup=True))
   except Exception:
     pass
 
