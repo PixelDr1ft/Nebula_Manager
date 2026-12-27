@@ -2637,10 +2637,73 @@ async def botinfo(ctx):
   await ctx.reply(f"**Nebula Manager**\nPrefix: `{PREFIX}`\nServers: {len(bot.guilds)}\nLibrary: discord.py")
 
 
+class UserInfoView(discord.ui.View):
+  """Interactive Avatar & Roles buttons for $userinfo."""
+  def __init__(self, target: discord.Member, *, timeout: float = 180):
+    super().__init__(timeout=timeout)
+    self.target = target
+    self.message = None
+
+  @discord.ui.button(label="🖼️ Avatar", style=discord.ButtonStyle.secondary)
+  async def show_avatar(self, interaction: discord.Interaction, button: discord.ui.Button):
+    embed = discord.Embed(
+      title=f"🖼️ Avatar • {self.target}",
+      colour=self.target.top_role.colour if self.target.top_role.colour.value else discord.Colour.from_rgb(145, 55, 255),
+    )
+    embed.set_image(url=self.target.display_avatar.url)
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+  @discord.ui.button(label="🎭 Roles", style=discord.ButtonStyle.secondary)
+  async def show_roles(self, interaction: discord.Interaction, button: discord.ui.Button):
+    roles = [r.mention for r in reversed(self.target.roles) if not r.is_default()]
+    desc = " ".join(roles) if roles else "No roles assigned."
+    if len(desc) > 3900:
+      desc = desc[:3880].rsplit(" ", 1)[0] + " …"
+    embed = discord.Embed(
+      title=f"🎭 Roles • {self.target} ({len(roles)})",
+      description=desc,
+      colour=self.target.top_role.colour if self.target.top_role.colour.value else discord.Colour.from_rgb(145, 55, 255),
+    )
+    await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+  async def on_timeout(self) -> None:
+    for child in self.children:
+      child.disabled = True
+    if self.message is not None:
+      try:
+        await self.message.edit(view=self)
+      except discord.HTTPException:
+        pass
+
+
 @bot.hybrid_command(description='Show information about this server.')
 async def serverinfo(ctx):
   g = ctx.guild
-  await ctx.reply(f"**{g.name}**\nMembers: {g.member_count}\nRoles: {len(g.roles)}\nChannels: {len(g.channels)}\nOwner: <@{g.owner_id}>")
+  members = getattr(g, "members", []) or []
+  bots = sum(1 for m in members if getattr(m, "bot", False))
+  humans = max(0, (g.member_count or len(members)) - bots) if members else None
+  member_val = f"**Total:** `{g.member_count}`" + (f"\n**Humans:** `{humans}` • **Bots:** `{bots}`" if humans is not None else "")
+  text_cnt = len(getattr(g, "text_channels", []) or [])
+  voice_cnt = len(getattr(g, "voice_channels", []) or [])
+  embed = discord.Embed(
+    title=f"🌌 {g.name}",
+    colour=discord.Colour.from_rgb(145, 55, 255),
+    timestamp=discord.utils.utcnow(),
+  )
+  if getattr(g, "icon", None):
+    embed.set_thumbnail(url=g.icon.url)
+  if getattr(g, "banner", None):
+    embed.set_image(url=g.banner.url)
+  embed.add_field(name="👑 Owner", value=f"<@{g.owner_id}>", inline=True)
+  embed.add_field(name="🆔 Server ID", value=f"`{g.id}`", inline=True)
+  embed.add_field(name="🚀 Boosts", value=f"Tier `{getattr(g, 'premium_tier', 0)}` (`{getattr(g, 'premium_subscription_count', 0)}` boosts)", inline=True)
+  embed.add_field(name="👥 Members", value=member_val, inline=True)
+  embed.add_field(name="💬 Channels", value=f"`{len(g.channels)}` total (`{text_cnt}` text • `{voice_cnt}` voice)", inline=True)
+  embed.add_field(name="🎭 Roles", value=f"`{len(g.roles)}`", inline=True)
+  if getattr(g, "created_at", None):
+    embed.add_field(name="🕒 Created", value=f"<t:{int(g.created_at.timestamp())}:F> (<t:{int(g.created_at.timestamp())}:R>)", inline=False)
+  embed.set_footer(text="Nebula Manager • Server Information")
+  await ctx.reply(embed=embed)
 
 
 @discord.app_commands.describe(member='The server member this command applies to.')
@@ -2656,7 +2719,9 @@ async def userinfo(ctx, member: Optional[discord.Member] = None):
     embed.add_field(name="Joined server", value=f"<t:{int(member.joined_at.timestamp())}:F>", inline=False)
   embed.add_field(name="Top role", value=member.top_role.mention, inline=True)
   embed.add_field(name="Role count", value=str(max(0, len(member.roles)-1)), inline=True)
-  await ctx.reply(embed=embed)
+  view = UserInfoView(member)
+  sent = await ctx.reply(embed=embed, view=view)
+  view.message = sent
 
 
 @discord.app_commands.describe(member='The server member this command applies to.')
@@ -2669,13 +2734,45 @@ async def avatar(ctx, member: Optional[discord.Member] = None):
 @discord.app_commands.describe(role='The role to add, remove, or configure.')
 @bot.hybrid_command(description='Show information about a server role.')
 async def roleinfo(ctx, role: discord.Role):
-  await ctx.reply(f"**{role.name}**\nID: `{role.id}`\nMembers: {len(role.members)}\nPosition: {role.position}\nColor: `{role.color}`")
+  colour = role.color if getattr(role.color, "value", 0) else discord.Colour.from_rgb(145, 55, 255)
+  embed = discord.Embed(title=f"🎭 Role Info • {role.name}", colour=colour, timestamp=discord.utils.utcnow())
+  embed.add_field(name="🆔 Role ID", value=f"`{role.id}`", inline=True)
+  embed.add_field(name="👥 Members", value=f"`{len(role.members)}`", inline=True)
+  embed.add_field(name="📊 Position", value=f"`{role.position}`", inline=True)
+  embed.add_field(name="🎨 Color", value=f"`{role.color}`", inline=True)
+  embed.add_field(name="📌 Hoisted", value="Yes" if getattr(role, "hoist", False) else "No", inline=True)
+  embed.add_field(name="🔔 Mentionable", value="Yes" if getattr(role, "mentionable", False) else "No", inline=True)
+  if getattr(role, "created_at", None):
+    embed.add_field(name="🕒 Created", value=f"<t:{int(role.created_at.timestamp())}:F> (<t:{int(role.created_at.timestamp())}:R>)", inline=False)
+  perms = getattr(role, "permissions", None)
+  if perms is not None:
+    key_perms = [name.replace("_", " ").title() for name, val in perms if val and name in {"administrator", "manage_guild", "manage_channels", "manage_roles", "manage_messages", "kick_members", "ban_members", "moderate_members"}]
+    embed.add_field(name="🛡️ Key Permissions", value=", ".join(key_perms) if key_perms else "Standard permissions", inline=False)
+  embed.set_footer(text="Nebula Manager • Role Information")
+  await ctx.reply(embed=embed)
 
 
 @bot.hybrid_command(description='Show information about this channel.')
 async def channelinfo(ctx):
   ch = ctx.channel
-  await ctx.reply(f"**{ch.name}**\nID: `{ch.id}`\nType: `{ch.type}`\nCategory: {ch.category or 'None'}")
+  embed = discord.Embed(
+    title=f"💬 Channel Info • #{ch.name}",
+    colour=discord.Colour.from_rgb(145, 55, 255),
+    timestamp=discord.utils.utcnow(),
+  )
+  embed.add_field(name="🆔 Channel ID", value=f"`{ch.id}`", inline=True)
+  embed.add_field(name="📂 Type", value=f"`{ch.type}`", inline=True)
+  embed.add_field(name="🗂️ Category", value=str(getattr(ch, "category", None) or "None"), inline=True)
+  slowmode = getattr(ch, "slowmode_delay", 0) or 0
+  embed.add_field(name="⏱️ Slowmode", value=f"`{slowmode}s`" if slowmode else "Off", inline=True)
+  embed.add_field(name="🔞 NSFW", value="Yes" if getattr(ch, "nsfw", False) else "No", inline=True)
+  if getattr(ch, "created_at", None):
+    embed.add_field(name="🕒 Created", value=f"<t:{int(ch.created_at.timestamp())}:F>", inline=True)
+  topic = (getattr(ch, "topic", None) or "").strip()
+  if topic:
+    embed.add_field(name="📝 Topic", value=topic[:1000], inline=False)
+  embed.set_footer(text="Nebula Manager • Channel Information")
+  await ctx.reply(embed=embed)
 
 
 @bot.hybrid_command(description='Show how long the bot has been online.')
@@ -4205,19 +4302,139 @@ async def order_feedback_view(ctx, order_id: int):
   await ctx.reply(embed=embed)
 
 
+class OrderListPagerView(discord.ui.View):
+  """Paginated & filterable view for $orderlist."""
+
+  STATUS_OPTIONS = ["All", "Pending", "Claimed", "Delivered", "Completed", "Cancelled"]
+
+  def __init__(self, ctx, rows: list, *, status_filter: str = "All", per_page: int = 8, timeout: float = 180):
+    super().__init__(timeout=timeout)
+    self.ctx = ctx
+    self.author_id = ctx.author.id
+    self.guild = ctx.guild
+    self.rows = rows
+    self.status_filter = status_filter
+    self.per_page = per_page
+    self.page = 1
+    self.message = None
+    self._sync_controls()
+
+  def _filtered_rows(self) -> list:
+    if self.status_filter == "All":
+      return self.rows
+    target = self.status_filter.casefold()
+    return [r for r in self.rows if str(r[4] or "").casefold() == target]
+
+  def _build_embed(self) -> discord.Embed:
+    filtered = self._filtered_rows()
+    total_pages = max(1, (len(filtered) + self.per_page - 1) // self.per_page)
+    self.page = max(1, min(self.page, total_pages))
+    start = (self.page - 1) * self.per_page
+    chunk = filtered[start:start + self.per_page]
+    if not chunk:
+      desc = f"No shop orders found with status **{self.status_filter}**."
+    else:
+      lines = []
+      for oid, customer_id, item, budget, status, created in chunk:
+        member = self.guild.get_member(customer_id)
+        customer = member.mention if member else f"`{customer_id}`"
+        lines.append(f"**#{oid}** • **{status}** • {customer}\n{str(item)[:90]} — {budget} • <t:{int(created)}:R>")
+      desc = "\n\n".join(lines)[:4000]
+    embed = discord.Embed(
+      title=f"🛒 Recent Shop Orders ({self.status_filter})",
+      description=desc,
+      colour=discord.Colour.from_rgb(145, 55, 255),
+    )
+    embed.set_footer(text=f"Page {self.page}/{total_pages} • {len(filtered)} matching order(s)")
+    return embed
+
+  def _sync_controls(self) -> None:
+    filtered = self._filtered_rows()
+    total_pages = max(1, (len(filtered) + self.per_page - 1) // self.per_page)
+    self.prev_btn.disabled = self.page <= 1
+    self.next_btn.disabled = self.page >= total_pages
+    for opt in self.status_select.options:
+      opt.default = (opt.value == self.status_filter)
+
+  async def _ensure_author(self, interaction: discord.Interaction) -> bool:
+    if interaction.user.id != self.author_id:
+      await interaction.response.send_message("⛔ Only the person who ran `$orderlist` can use these controls.", ephemeral=True)
+      return False
+    return True
+
+  @discord.ui.select(
+    placeholder="Filter by order status…",
+    options=[discord.SelectOption(label=s, value=s) for s in ["All", "Pending", "Claimed", "Delivered", "Completed", "Cancelled"]],
+  )
+  async def status_select(self, interaction: discord.Interaction, select: discord.ui.Select):
+    if not await self._ensure_author(interaction):
+      return
+    self.status_filter = select.values[0]
+    self.page = 1
+    self._sync_controls()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="◀ Back", style=discord.ButtonStyle.secondary)
+  async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.page = max(1, self.page - 1)
+    self._sync_controls()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
+  async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.page += 1
+    self._sync_controls()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="🔄 Refresh", style=discord.ButtonStyle.primary)
+  async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.rows = db.execute(
+      "SELECT id,customer_id,item,budget,status,created_at FROM shop_orders WHERE guild_id=? ORDER BY id DESC LIMIT 100",
+      (self.guild.id,),
+    ).fetchall()
+    self._sync_controls()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="✖️ Close", style=discord.ButtonStyle.secondary)
+  async def close_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    try:
+      await interaction.response.defer()
+      if interaction.message is not None:
+        await interaction.message.delete()
+    except discord.HTTPException:
+      pass
+
+  async def on_timeout(self) -> None:
+    for child in self.children:
+      child.disabled = True
+    if self.message is not None:
+      try:
+        await self.message.edit(view=self)
+      except discord.HTTPException:
+        pass
+
+
 @bot.hybrid_command(name="orderlist", description="List recent shop orders.")
 @commands.guild_only()
 async def order_list(ctx):
   await ensure_mod(ctx, "manage_channels")
-  rows=db.execute("SELECT id,customer_id,item,budget,status,created_at FROM shop_orders WHERE guild_id=? ORDER BY id DESC LIMIT 20",(ctx.guild.id,)).fetchall()
+  rows = db.execute(
+    "SELECT id,customer_id,item,budget,status,created_at FROM shop_orders WHERE guild_id=? ORDER BY id DESC LIMIT 100",
+    (ctx.guild.id,),
+  ).fetchall()
   if not rows:
     return await ctx.reply("There are no recorded shop orders yet.")
-  lines=[]
-  for oid, customer_id, item, budget, status, created in rows:
-    member=ctx.guild.get_member(customer_id)
-    customer=member.mention if member else f"`{customer_id}`"
-    lines.append(f"**#{oid}** • **{status}** • {customer}\n{item[:90]} — {budget} • <t:{int(created)}:R>")
-  await ctx.reply(embed=discord.Embed(title="🛒 Recent Shop Orders",description="\n\n".join(lines)[:4000],colour=discord.Colour.from_rgb(145, 55, 255)))
+  view = OrderListPagerView(ctx, rows)
+  sent = await ctx.reply(embed=view._build_embed(), view=view, allowed_mentions=discord.AllowedMentions.none())
+  view.message = sent
 
 @discord.app_commands.describe(order_id='The shop order number.')
 @bot.hybrid_command(name="orderstatus", description="Update a shop order status.")
@@ -7486,15 +7703,129 @@ def audit_format_row(ctx, row):
   )
 
 
+class AuditLogPagerView(discord.ui.View):
+  """Paginated & category-filterable view for $auditlog and $auditsearch."""
+
+  def __init__(
+    self,
+    ctx,
+    rows: list,
+    *,
+    title: str = "🌌 NEBULA — PERMANENT AUDIT LOG",
+    footer_text: str = "Permanent records • No automatic expiry • Main Owner controls deletion",
+    full_access: bool = True,
+    per_page: int = 8,
+    timeout: float = 180,
+  ):
+    super().__init__(timeout=timeout)
+    self.ctx = ctx
+    self.author_id = ctx.author.id
+    self.rows = rows
+    self.title = title
+    self.footer_text = footer_text
+    self.full_access = full_access
+    self.per_page = per_page
+    self.category_filter = "all"
+    self.page = 1
+    self.message = None
+    cats = ["all", "ticket", "order", "moderation", "security", "server", "command", "message"] if full_access else ["all", "ticket", "order"]
+    self.cat_select.options = [discord.SelectOption(label=("All Categories" if c == "all" else c.title()), value=c) for c in cats]
+    self._sync_controls()
+
+  def _filtered_rows(self) -> list:
+    if self.category_filter == "all":
+      return self.rows
+    return [r for r in self.rows if str(r[3] or "").casefold() == self.category_filter]
+
+  def _build_embed(self) -> discord.Embed:
+    filtered = self._filtered_rows()
+    total_pages = max(1, (len(filtered) + self.per_page - 1) // self.per_page)
+    self.page = max(1, min(self.page, total_pages))
+    start = (self.page - 1) * self.per_page
+    chunk = filtered[start:start + self.per_page]
+    desc = "No matching audit events were found." if not chunk else "\n\n".join(audit_format_row(self.ctx, row) for row in chunk)
+    if len(desc) > 4000:
+      desc = desc[:3980].rsplit("\n", 1)[0] + "\n…"
+    cat_label = "All" if self.category_filter == "all" else self.category_filter.title()
+    embed = discord.Embed(
+      title=f"{self.title} ({cat_label})",
+      description=desc,
+      colour=discord.Colour.from_rgb(145, 55, 255),
+      timestamp=discord.utils.utcnow(),
+    )
+    embed.set_footer(text=f"Page {self.page}/{total_pages} • {len(filtered)} event(s) • {self.footer_text}")
+    return embed
+
+  def _sync_controls(self) -> None:
+    filtered = self._filtered_rows()
+    total_pages = max(1, (len(filtered) + self.per_page - 1) // self.per_page)
+    self.prev_btn.disabled = self.page <= 1
+    self.next_btn.disabled = self.page >= total_pages
+    for opt in self.cat_select.options:
+      opt.default = (opt.value == self.category_filter)
+
+  async def _ensure_author(self, interaction: discord.Interaction) -> bool:
+    if interaction.user.id != self.author_id:
+      await interaction.response.send_message("⛔ Only the person who ran this audit command can use these controls.", ephemeral=True)
+      return False
+    return True
+
+  @discord.ui.select(placeholder="Filter by category…", options=[discord.SelectOption(label="All Categories", value="all")])
+  async def cat_select(self, interaction: discord.Interaction, select: discord.ui.Select):
+    if not await self._ensure_author(interaction):
+      return
+    self.category_filter = select.values[0]
+    self.page = 1
+    self._sync_controls()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="◀ Back", style=discord.ButtonStyle.secondary)
+  async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.page = max(1, self.page - 1)
+    self._sync_controls()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
+  async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.page += 1
+    self._sync_controls()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="✖️ Close", style=discord.ButtonStyle.secondary)
+  async def close_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    try:
+      await interaction.response.defer()
+      if interaction.message is not None:
+        await interaction.message.delete()
+    except discord.HTTPException:
+      pass
+
+  async def on_timeout(self) -> None:
+    for child in self.children:
+      child.disabled = True
+    if self.message is not None:
+      try:
+        await self.message.edit(view=self)
+      except discord.HTTPException:
+        pass
+
+
 @discord.app_commands.describe(filter_text="Optional category (ticket/order/mod/security), member mention/ID, or search text.")
 @bot.hybrid_command(name="auditlog", description="View Nebula's permanent audit history.")
 @commands.guild_only()
 async def auditlog(ctx, *, filter_text: str = None):
   if not audit_actor_allowed(ctx):
     return await ctx.reply("⛔ You need Main Owner, administrator, View Audit Log, or authorized ticket-staff access.", mention_author=False)
+  full_access = audit_full_access(ctx)
   query = "SELECT id,actor_id,target_id,category,action,details,channel_id,message_id,created_at FROM nebula_audit_events WHERE guild_id=?"
   params = [ctx.guild.id]
-  if not audit_full_access(ctx):
+  if not full_access:
     query += " AND category IN ('ticket','order')"
   if filter_text:
     token = filter_text.strip()
@@ -7512,19 +7843,11 @@ async def auditlog(ctx, *, filter_text: str = None):
       else:
         query += " AND (action LIKE ? OR details LIKE ? OR category LIKE ?)"
         params.extend([f"%{token}%", f"%{token}%", f"%{token}%"])
-  query += " ORDER BY created_at DESC LIMIT 10"
+  query += " ORDER BY created_at DESC LIMIT 100"
   rows = db.execute(query, params).fetchall()
-  desc = "No matching audit events were found." if not rows else "\n\n".join(audit_format_row(ctx, row) for row in rows)
-  if len(desc) > 4000:
-    desc = desc[:3980].rsplit("\n", 1)[0] + "\n…"
-  embed = discord.Embed(
-    title="🌌 NEBULA — PERMANENT AUDIT LOG",
-    description=desc,
-    colour=discord.Colour.from_rgb(145, 55, 255),
-    timestamp=discord.utils.utcnow()
-  )
-  embed.set_footer(text="Permanent records • No automatic expiry • Main Owner controls deletion")
-  await ctx.reply(embed=embed, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+  view = AuditLogPagerView(ctx, rows, full_access=full_access)
+  sent = await ctx.reply(embed=view._build_embed(), view=view, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+  view.message = sent
 
 
 @bot.hybrid_command(name="auditsearch", description="Search permanent audit history.")
@@ -7535,23 +7858,18 @@ async def auditsearch(ctx, *, query: str):
   query = query.strip()[:100]
   if not query:
     return await ctx.reply("Usage: `$auditsearch <word, action, user ID, or detail>`")
+  full_access = audit_full_access(ctx)
   rows = db.execute(
     "SELECT id,actor_id,target_id,category,action,details,channel_id,message_id,created_at "
     "FROM nebula_audit_events WHERE guild_id=? "
-    + ("" if audit_full_access(ctx) else "AND category IN ('ticket','order') ")
+    + ("" if full_access else "AND category IN ('ticket','order') ")
     + "AND (action LIKE ? OR details LIKE ? OR category LIKE ? OR CAST(actor_id AS TEXT)=? OR CAST(target_id AS TEXT)=?) "
-    "ORDER BY created_at DESC LIMIT 10",
+    "ORDER BY created_at DESC LIMIT 100",
     (ctx.guild.id, f"%{query}%", f"%{query}%", f"%{query}%", query, query)
   ).fetchall()
-  desc = "No matching events." if not rows else "\n\n".join(audit_format_row(ctx, row) for row in rows)
-  if len(desc) > 4000:
-    desc = desc[:3980].rsplit("\n", 1)[0] + "\n…"
-  embed = discord.Embed(
-    title="🔎 AUDIT SEARCH",
-    description=desc,
-    colour=discord.Colour.from_rgb(145, 55, 255)
-  )
-  await ctx.reply(embed=embed, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+  view = AuditLogPagerView(ctx, rows, title="🔎 AUDIT SEARCH", footer_text="Search results • Permanent records", full_access=full_access)
+  sent = await ctx.reply(embed=view._build_embed(), view=view, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+  view.message = sent
 
 
 @bot.command(
