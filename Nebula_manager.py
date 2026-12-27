@@ -410,7 +410,7 @@ db.execute("""CREATE TABLE IF NOT EXISTS action_log_channels (
   guild_id INTEGER PRIMARY KEY, moderation_channel_id INTEGER, role_channel_id INTEGER
 )""")
 db.execute("""CREATE TABLE IF NOT EXISTS activity_config (
-  guild_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, cooldown_seconds INTEGER NOT NULL DEFAULT 15
+  guild_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, cooldown_seconds INTEGER NOT NULL DEFAULT 5
 )""")
 db.execute("""CREATE TABLE IF NOT EXISTS activity_stats (
   guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
@@ -15256,14 +15256,14 @@ DEFAULT_ACTIVITY_TIERS = [
   ("🔥 Super Active", 30000, discord.Colour.from_rgb(230, 126, 34)),
   ("👑 Server Legend", 100000, discord.Colour.from_rgb(241, 196, 15)),
 ]
-ACTIVITY_XP_COOLDOWN_SECONDS = 15
+ACTIVITY_XP_COOLDOWN_SECONDS = 5
 
 
 def _activity_is_enabled(guild_id: int) -> tuple[bool, int]:
   row = db.execute("SELECT enabled, cooldown_seconds FROM activity_config WHERE guild_id=?", (guild_id,)).fetchone()
   if not row:
     return True, ACTIVITY_XP_COOLDOWN_SECONDS
-  return bool(row[0]), max(5, int(row[1] or ACTIVITY_XP_COOLDOWN_SECONDS))
+  return bool(row[0]), max(2, min(int(row[1] or ACTIVITY_XP_COOLDOWN_SECONDS), ACTIVITY_XP_COOLDOWN_SECONDS))
 
 
 async def _process_activity_xp(message: discord.Message) -> None:
