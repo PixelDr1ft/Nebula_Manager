@@ -5735,15 +5735,14 @@ class OrderFollowupView(discord.ui.View):
     )
     order_welcome.add_field(name="👤 Customer", value=member.mention, inline=True)
     order_welcome.add_field(name="📋 Request", value=(item or "Not provided")[:250], inline=True)
-    order_welcome.add_field(name="🆔 Ticket ID", value=f"`#T-{ticket_channel.id}`", inline=True)
     order_welcome.add_field(name="🕒 Created", value=f"<t:{followup_created}:R>", inline=True)
-    order_welcome.add_field(name="🛡️ Safety Reminder", value="Do not share personal, password, or payment details in this ticket.", inline=False)
     if order_budget:
       order_welcome.add_field(name="💰 Budget", value=str(order_budget)[:1024], inline=True)
     order_welcome.add_field(name="🛒 Order Number", value=f"#ORD-{self.order_id:04d}", inline=True)
     order_welcome.add_field(name="🧑‍💼 Completing Staff", value=staff_ping, inline=True)
     if welcome:
       order_welcome.add_field(name="💬 Staff Message", value=welcome[:1024], inline=False)
+    order_welcome.add_field(name="🛡️ Safety Reminder", value="Do not share personal, password, or payment details in this ticket.", inline=False)
     order_welcome.set_footer(text=f"Nebula Shop • Order #{self.order_id} • Order Follow-up")
     try:
       await ticket_channel.send(
@@ -8352,7 +8351,7 @@ class TicketRequestModal(discord.ui.Modal):
       "buy": (
         ("What do you want to buy?", "Product/service name and details", True, discord.TextStyle.paragraph, 900),
         ("Your budget", "Your maximum budget (e.g. ₹500 / $10)", True, discord.TextStyle.short, 100),
-        ("Purchase notes", "Preferred seller, warranty, deadline, etc.", False, discord.TextStyle.paragraph, 1000),
+        ("Extra notes", "Preferred seller, warranty, deadline, etc.", False, discord.TextStyle.paragraph, 1000),
       ),
       "sell": (
         ("What are you selling?", "Product/service you are offering", True, discord.TextStyle.paragraph, 900),
@@ -8650,7 +8649,7 @@ async def create_ticket_channel_from_form(interaction, kind, item, budget, notes
     "exchange": "**Exchange request**\nPlease verify the exchange direction, amount, wallet/payment details and coin names carefully. Staff will review the request and confirm the terms in this ticket before any transaction proceeds.",
   }
   labels = {
-    "buy": ("🛒 Product / Service", "💰 Budget", "📝 Purchase Notes"),
+    "buy": ("🛒 Product / Service", "💰 Budget", "📝 Extra Notes"),
     "sell": ("📦 Item / Service Offered", "🏷️ Asking Price", "📋 Stock & Delivery"),
     "middleman": ("🔄 What You Are Giving", "📦 What You Are Receiving", "📝 Extra Notes"),
     "support": ("🎧 Issue / Help Needed", "🧾 Order ID", "📝 Issue Details"),
@@ -8670,9 +8669,7 @@ async def create_ticket_channel_from_form(interaction, kind, item, budget, notes
   )
   embed.add_field(name="👤 Customer", value=interaction.user.mention, inline=True)
   embed.add_field(name="📋 Request", value=(item or "Not provided")[:250], inline=True)
-  embed.add_field(name="🆔 Ticket ID", value=f"`#T-{channel.id}`", inline=True)
   embed.add_field(name="🕒 Created", value=f"<t:{created_timestamp}:R>", inline=True)
-  embed.add_field(name="🛡️ Safety Reminder", value="Do not share personal, password, or payment details in this ticket.", inline=False)
   if budget:
     embed.add_field(name=budget_label, value=str(budget)[:1024], inline=True)
   if notes:
@@ -8681,6 +8678,7 @@ async def create_ticket_channel_from_form(interaction, kind, item, budget, notes
     embed.add_field(name="🤝 Other Trader", value=other_trader_mention, inline=True)
   if welcome:
     embed.add_field(name="💬 Staff Message", value=welcome[:1024], inline=False)
+  embed.add_field(name="🛡️ Safety Reminder", value="Do not share personal, password, or payment details in this ticket.", inline=False)
   embed.set_footer(text="Nebula Shop • Safe & Trusted Trading")
 
   ping = " ".join(role.mention for role in ticket_ping_roles)
