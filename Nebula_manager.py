@@ -409,6 +409,18 @@ db.commit()
 db.execute("""CREATE TABLE IF NOT EXISTS action_log_channels (
   guild_id INTEGER PRIMARY KEY, moderation_channel_id INTEGER, role_channel_id INTEGER
 )""")
+db.execute("""CREATE TABLE IF NOT EXISTS activity_config (
+  guild_id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, cooldown_seconds INTEGER NOT NULL DEFAULT 15
+)""")
+db.execute("""CREATE TABLE IF NOT EXISTS activity_stats (
+  guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+  xp INTEGER NOT NULL DEFAULT 0, messages INTEGER NOT NULL DEFAULT 0, last_xp_at REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (guild_id, user_id)
+)""")
+db.execute("""CREATE TABLE IF NOT EXISTS activity_roles (
+  guild_id INTEGER NOT NULL, role_id INTEGER NOT NULL, min_xp INTEGER NOT NULL, role_name TEXT NOT NULL,
+  PRIMARY KEY (guild_id, role_id)
+)""")
 db.commit()
 
 
@@ -13742,6 +13754,9 @@ async def on_message(message):
         except discord.HTTPException:
           pass
 
+    if not is_command_message and not BOT_FORCE_STOPPED:
+      await _process_activity_xp(message)
+
     if db.execute("SELECT 1 FROM tickets WHERE channel_id=? AND guild_id=?",(message.channel.id,message.guild.id)).fetchone():
       db.execute("INSERT INTO ticket_activity (channel_id,guild_id,last_activity,alerted) VALUES (?,?,?,0) "
             "ON CONFLICT(channel_id) DO UPDATE SET last_activity=excluded.last_activity,alerted=0",
@@ -15233,6 +15248,314 @@ async def health_command(ctx):
   view = HealthRefreshView(ctx.author.id, ctx.guild)
   sent = await ctx.reply(embed=embed, view=view, mention_author=False)
   view.message = sent
+
+
+DEFAULT_ACTIVITY_TIERS = [
+  ("🌱 Active Member", 2000, discord.Colour.from_rgb(46, 204, 113)),
+  ("⚡ Regular", 10000, discord.Colour.from_rgb(52, 152, 219)),
+  ("🔥 Super Active", 30000, discord.Colour.from_rgb(230, 126, 34)),
+  ("👑 Server Legend", 100000, discord.Colour.from_rgb(241, 196, 15)),
+]
+ACTIVITY_XP_COOLDOWN_SECONDS = 15
+
+
+def _activity_is_enabled(guild_id: int) -> tuple[bool, int]:
+  row = db.execute("SELECT enabled, cooldown_seconds FROM activity_config WHERE guild_id=?", (guild_id,)).fetchone()
+  if not row:
+    return True, ACTIVITY_XP_COOLDOWN_SECONDS
+  return bool(row[0]), max(5, int(row[1] or ACTIVITY_XP_COOLDOWN_SECONDS))
+
+
+async def _process_activity_xp(message: discord.Message) -> None:
+  """Award XP on non-command messages with anti-spam cooldown and unlock activity roles."""
+  guild = message.guild
+  member = message.author
+  if guild is None or not isinstance(member, discord.Member):
+    return
+  enabled, cooldown = _activity_is_enabled(guild.id)
+  if not enabled:
+    return
+  now = time.time()
+  row = db.execute(
+    "SELECT xp, messages, last_xp_at FROM activity_stats WHERE guild_id=? AND user_id=?",
+    (guild.id, member.id),
+  ).fetchone()
+  if row:
+    cur_xp, cur_msgs, last_at = int(row[0]), int(row[1]), float(row[2])
+    if now - last_at < cooldown:
+      return
+  else:
+    cur_xp, cur_msgs = 0, 0
+  gain = random.randint(15, 25)
+  new_xp = cur_xp + gain
+  new_msgs = cur_msgs + 1
+  db.execute(
+    "INSERT INTO activity_stats (guild_id, user_id, xp, messages, last_xp_at) VALUES (?, ?, ?, ?, ?) "
+    "ON CONFLICT(guild_id, user_id) DO UPDATE SET xp=excluded.xp, messages=excluded.messages, last_xp_at=excluded.last_xp_at",
+    (guild.id, member.id, new_xp, new_msgs, now),
+  )
+  db.commit()
+
+  tier_rows = db.execute(
+    "SELECT role_id, min_xp FROM activity_roles WHERE guild_id=? ORDER BY min_xp ASC",
+    (guild.id,),
+  ).fetchall()
+  if not tier_rows:
+    return
+  existing_ids = {r.id for r in getattr(member, "roles", ())}
+  bot_member = guild.me or guild.get_member(bot.user.id)
+  can_manage = bool(bot_member and bot_member.guild_permissions.manage_roles)
+  if not can_manage:
+    return
+  newly_unlocked = []
+  for role_id, min_xp in tier_rows:
+    if new_xp >= int(min_xp) and int(role_id) not in existing_ids:
+      role_obj = guild.get_role(int(role_id))
+      if role_obj is not None and role_obj < bot_member.top_role:
+        newly_unlocked.append((int(min_xp), role_obj))
+  if not newly_unlocked:
+    return
+  try:
+    await member.add_roles(*(r for _, r in newly_unlocked), reason="Nebula Manager activity milestone")
+    _, highest_role = max(newly_unlocked, key=lambda item: item[0])
+    await message.channel.send(
+      f"🎉 Congrats {member.mention}! You reached **{new_xp:,} XP** and unlocked the {highest_role.mention} activity role!",
+      allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False),
+    )
+  except (discord.Forbidden, discord.HTTPException):
+    pass
+
+
+class ActivityLeaderboardView(discord.ui.View):
+  """Paginated leaderboard for $activitytop."""
+  def __init__(self, ctx, rows: list, *, per_page: int = 10, timeout: float = 180):
+    super().__init__(timeout=timeout)
+    self.ctx = ctx
+    self.author_id = ctx.author.id
+    self.guild = ctx.guild
+    self.rows = rows
+    self.per_page = per_page
+    self.page = 1
+    self.message = None
+    self._sync_buttons()
+
+  def _build_embed(self) -> discord.Embed:
+    total_pages = max(1, (len(self.rows) + self.per_page - 1) // self.per_page)
+    self.page = max(1, min(self.page, total_pages))
+    start = (self.page - 1) * self.per_page
+    chunk = self.rows[start:start + self.per_page]
+    lines = []
+    for idx, (uid, xp, msgs) in enumerate(chunk, start=start + 1):
+      medal = "🥇" if idx == 1 else ("🥈" if idx == 2 else ("🥉" if idx == 3 else f"`#{idx}`"))
+      member = self.guild.get_member(int(uid))
+      name_str = member.mention if member else f"<@{uid}>"
+      lines.append(f"{medal} {name_str} — **{int(xp):,} XP** (`{int(msgs):,}` msgs)")
+    embed = discord.Embed(
+      title=f"🏆 {self.guild.name} • Activity Leaderboard",
+      description="\n".join(lines) if lines else "No activity recorded yet.",
+      colour=discord.Colour.from_rgb(145, 55, 255),
+      timestamp=discord.utils.utcnow(),
+    )
+    embed.set_footer(text=f"Page {self.page}/{total_pages} • {len(self.rows)} member(s)")
+    return embed
+
+  def _sync_buttons(self) -> None:
+    total_pages = max(1, (len(self.rows) + self.per_page - 1) // self.per_page)
+    self.prev_btn.disabled = self.page <= 1
+    self.next_btn.disabled = self.page >= total_pages
+
+  async def _ensure_author(self, interaction: discord.Interaction) -> bool:
+    if interaction.user.id != self.author_id:
+      await interaction.response.send_message("⛔ Only the person who ran `$activitytop` can use these buttons.", ephemeral=True)
+      return False
+    return True
+
+  @discord.ui.button(label="◀ Back", style=discord.ButtonStyle.secondary)
+  async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.page = max(1, self.page - 1)
+    self._sync_buttons()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
+  async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.page += 1
+    self._sync_buttons()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="🔄 Refresh", style=discord.ButtonStyle.primary)
+  async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.rows = db.execute(
+      "SELECT user_id, xp, messages FROM activity_stats WHERE guild_id=? ORDER BY xp DESC",
+      (self.guild.id,),
+    ).fetchall()
+    self._sync_buttons()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="✖️ Close", style=discord.ButtonStyle.secondary)
+  async def close_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    try:
+      await interaction.response.defer()
+      if interaction.message is not None:
+        await interaction.message.delete()
+    except discord.HTTPException:
+      pass
+
+  async def on_timeout(self) -> None:
+    for child in self.children:
+      child.disabled = True
+    if self.message is not None:
+      try:
+        await self.message.edit(view=self)
+      except discord.HTTPException:
+        pass
+
+
+@bot.command(name="activitysetup", help="Create default activity milestone roles and enable auto-assignment.")
+@commands.guild_only()
+async def activity_setup(ctx):
+  await ensure_mod(ctx, "manage_guild")
+  bot_member = ctx.guild.me or ctx.guild.get_member(bot.user.id)
+  if not bot_member or not bot_member.guild_permissions.manage_roles:
+    return await ctx.reply("⛔ I need **Manage Roles** permission to create and assign activity roles.")
+  created, reused = [], []
+  for role_name, min_xp, colour in DEFAULT_ACTIVITY_TIERS:
+    existing = discord.utils.get(ctx.guild.roles, name=role_name)
+    if existing is None:
+      existing = await ctx.guild.create_role(
+        name=role_name, colour=colour, hoist=False, mentionable=False,
+        reason="Nebula Manager activity role setup",
+      )
+      created.append(f"{existing.mention} (`{min_xp:,} XP`)")
+    else:
+      reused.append(f"{existing.mention} (`{min_xp:,} XP`)")
+    db.execute(
+      "INSERT INTO activity_roles (guild_id, role_id, min_xp, role_name) VALUES (?, ?, ?, ?) "
+      "ON CONFLICT(guild_id, role_id) DO UPDATE SET min_xp=excluded.min_xp, role_name=excluded.role_name",
+      (ctx.guild.id, existing.id, min_xp, existing.name),
+    )
+  db.execute(
+    "INSERT INTO activity_config (guild_id, enabled, cooldown_seconds) VALUES (?, 1, ?) "
+    "ON CONFLICT(guild_id) DO UPDATE SET enabled=1, cooldown_seconds=?",
+    (ctx.guild.id, ACTIVITY_XP_COOLDOWN_SECONDS, ACTIVITY_XP_COOLDOWN_SECONDS),
+  )
+  db.commit()
+  embed = discord.Embed(
+    title="✅ Activity Roles Configured",
+    description=(
+      f"Activity XP tracking is **enabled** (`{ACTIVITY_XP_COOLDOWN_SECONDS}s` anti-spam cooldown, **keeps all unlocked roles**, posts short congrats message).\n\n"
+      + (f"**Created:** {', '.join(created)}\n" if created else "")
+      + (f"**Linked existing:** {', '.join(reused)}\n" if reused else "")
+    ),
+    colour=discord.Colour.from_rgb(46, 204, 113),
+  )
+  embed.set_footer(text="Customize anytime with $activityrole <xp> <@role>")
+  await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.command(name="activityrole", help="Set or update an activity role threshold. Usage: `$activityrole <xp> <@role>`.")
+@commands.guild_only()
+async def activity_role(ctx, min_xp: int, role: discord.Role):
+  await ensure_mod(ctx, "manage_guild")
+  if min_xp < 1:
+    return await ctx.reply("XP threshold must be at least `1`.")
+  db.execute(
+    "INSERT INTO activity_roles (guild_id, role_id, min_xp, role_name) VALUES (?, ?, ?, ?) "
+    "ON CONFLICT(guild_id, role_id) DO UPDATE SET min_xp=excluded.min_xp, role_name=excluded.role_name",
+    (ctx.guild.id, role.id, min_xp, role.name),
+  )
+  db.commit()
+  await ctx.reply(
+    f"✅ Set {role.mention} to unlock at **{min_xp:,} XP**.",
+    allowed_mentions=discord.AllowedMentions.none(),
+  )
+
+
+@bot.command(name="activity", aliases=["rank"], help="Check your or another member's activity XP and next role.")
+@commands.guild_only()
+async def activity_rank(ctx, member: Optional[discord.Member] = None):
+  target = member or ctx.author
+  row = db.execute(
+    "SELECT xp, messages FROM activity_stats WHERE guild_id=? AND user_id=?",
+    (ctx.guild.id, target.id),
+  ).fetchone()
+  xp, msgs = (int(row[0]), int(row[1])) if row else (0, 0)
+  rank_row = db.execute(
+    "SELECT COUNT(*) + 1 FROM activity_stats WHERE guild_id=? AND xp > ?",
+    (ctx.guild.id, xp),
+  ).fetchone()
+  rank_pos = int(rank_row[0]) if rank_row else 1
+  tiers = db.execute(
+    "SELECT role_id, min_xp, role_name FROM activity_roles WHERE guild_id=? ORDER BY min_xp ASC",
+    (ctx.guild.id,),
+  ).fetchall()
+  unlocked = [f"<@&{rid}>" for rid, mxp, _ in tiers if xp >= int(mxp)]
+  next_tier = next(((rid, int(mxp), rname) for rid, mxp, rname in tiers if xp < int(mxp)), None)
+  embed = discord.Embed(
+    title=f"📊 Activity • {target.display_name}",
+    colour=target.top_role.colour if target.top_role.colour.value else discord.Colour.from_rgb(145, 55, 255),
+  )
+  embed.set_thumbnail(url=target.display_avatar.url)
+  embed.add_field(name="🏆 Rank", value=f"`#{rank_pos}`", inline=True)
+  embed.add_field(name="✨ Total XP", value=f"`{xp:,}`", inline=True)
+  embed.add_field(name="💬 Messages", value=f"`{msgs:,}`", inline=True)
+  embed.add_field(name="🎖️ Unlocked Roles", value=", ".join(unlocked) if unlocked else "None yet", inline=False)
+  if next_tier:
+    rid, req_xp, _ = next_tier
+    pct = min(100, int((xp / max(1, req_xp)) * 100))
+    filled = int(pct / 10)
+    bar = "█" * filled + "░" * (10 - filled)
+    embed.add_field(
+      name="🎯 Next Milestone",
+      value=f"<@&{rid}> at **{req_xp:,} XP**\n`[{bar}]` `{pct}%` (`{max(0, req_xp - xp):,} XP` left)",
+      inline=False,
+    )
+  await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.command(name="activitytop", aliases=["actlb"], help="View the server activity XP leaderboard.")
+@commands.guild_only()
+async def activity_top(ctx):
+  rows = db.execute(
+    "SELECT user_id, xp, messages FROM activity_stats WHERE guild_id=? ORDER BY xp DESC LIMIT 100",
+    (ctx.guild.id,),
+  ).fetchall()
+  view = ActivityLeaderboardView(ctx, rows)
+  sent = await ctx.reply(embed=view._build_embed(), view=view, allowed_mentions=discord.AllowedMentions.none())
+  view.message = sent
+
+
+@bot.command(name="activityon", help="Enable server activity XP & auto-roles.")
+@commands.guild_only()
+async def activity_on(ctx):
+  await ensure_mod(ctx, "manage_guild")
+  db.execute(
+    "INSERT INTO activity_config (guild_id, enabled, cooldown_seconds) VALUES (?, 1, ?) "
+    "ON CONFLICT(guild_id) DO UPDATE SET enabled=1",
+    (ctx.guild.id, ACTIVITY_XP_COOLDOWN_SECONDS),
+  )
+  db.commit()
+  await ctx.reply("✅ Activity XP tracking & auto-roles are now **enabled**.")
+
+
+@bot.command(name="activityoff", help="Disable server activity XP & auto-roles.")
+@commands.guild_only()
+async def activity_off(ctx):
+  await ensure_mod(ctx, "manage_guild")
+  db.execute(
+    "INSERT INTO activity_config (guild_id, enabled, cooldown_seconds) VALUES (?, 0, ?) "
+    "ON CONFLICT(guild_id) DO UPDATE SET enabled=0",
+    (ctx.guild.id, ACTIVITY_XP_COOLDOWN_SECONDS),
+  )
+  db.commit()
+  await ctx.reply("⏸️ Activity XP tracking & auto-roles are now **disabled**.")
 
 
 async def _send_startup_health_embed():
