@@ -3343,6 +3343,14 @@ class OrderStaffActionView(discord.ui.View):
                                    emoji="✅", custom_id="nebula_order_staff_complete")
       complete.callback = self.complete
       self.add_item(complete)
+      delivered = discord.ui.Button(label="Mark Delivered", style=discord.ButtonStyle.success,
+                                    emoji="🚚", custom_id="nebula_order_staff_delivered")
+      delivered.callback = self.mark_delivered
+      self.add_item(delivered)
+      pending = discord.ui.Button(label="Pending", style=discord.ButtonStyle.secondary,
+                                  emoji="⏳", custom_id="nebula_order_staff_pending")
+      pending.callback = self.mark_pending
+      self.add_item(pending)
       unclaim = discord.ui.Button(label="Unclaim", style=discord.ButtonStyle.secondary,
                                   emoji="↩️", custom_id="nebula_order_staff_unclaim")
       unclaim.callback = self.unclaim
@@ -3488,6 +3496,50 @@ class OrderStaffActionView(discord.ui.View):
       await interaction.message.edit(embed=e, view=None)
     except discord.HTTPException:
       pass
+
+  async def mark_delivered(self, interaction):
+    row = await self._order(interaction)
+    if not row: return
+    order_id, customer_id, item, budget, claimed_by, status, pending_to = row
+    if claimed_by and claimed_by != interaction.user.id and not (is_manager(interaction.user) or interaction.user.guild_permissions.manage_guild):
+      return await interaction.response.send_message("Only the staff member who owns this order can mark it delivered.", ephemeral=True)
+    if status in {"Completed", "Cancelled"}:
+      return await interaction.response.send_message("This order is already closed.", ephemeral=True)
+    db.execute("UPDATE shop_orders SET status='Delivered' WHERE id=? AND guild_id=?", (order_id, interaction.guild.id))
+    db.commit()
+    await interaction.response.defer(ephemeral=True)
+    await interaction.message.edit(
+      embed=make_shop_order_embed(customer_id, item, budget, order_id, claimed_by, "Delivered"),
+      view=OrderStaffActionView(claimed_by=claimed_by, status="Delivered"),
+    )
+    await notify_order_customer(
+      interaction.guild, customer_id, order_id,
+      f"🚚 Order #{order_id} marked Delivered!",
+      f"{interaction.user.mention} marked your order as **Delivered**. Please confirm everything looks good—staff will finalize/complete it shortly."
+    )
+    await interaction.followup.send(f"🚚 Order **#{order_id}** marked as **Delivered** (buyer notified).", ephemeral=True)
+
+  async def mark_pending(self, interaction):
+    row = await self._order(interaction)
+    if not row: return
+    order_id, customer_id, item, budget, claimed_by, status, pending_to = row
+    if claimed_by and claimed_by != interaction.user.id and not (is_manager(interaction.user) or interaction.user.guild_permissions.manage_guild):
+      return await interaction.response.send_message("Only the staff member who owns this order can mark it pending.", ephemeral=True)
+    if status in {"Completed", "Cancelled"}:
+      return await interaction.response.send_message("This order is already closed.", ephemeral=True)
+    db.execute("UPDATE shop_orders SET status='Pending' WHERE id=? AND guild_id=?", (order_id, interaction.guild.id))
+    db.commit()
+    await interaction.response.defer(ephemeral=True)
+    await interaction.message.edit(
+      embed=make_shop_order_embed(customer_id, item, budget, order_id, claimed_by, "Pending"),
+      view=OrderStaffActionView(claimed_by=claimed_by, status="Pending"),
+    )
+    await notify_order_customer(
+      interaction.guild, customer_id, order_id,
+      f"⏳ Order #{order_id} is Pending",
+      f"{interaction.user.mention} updated your order status to **Pending**. Staff will update you as soon as progress continues."
+    )
+    await interaction.followup.send(f"⏳ Order **#{order_id}** set to **Pending** (buyer notified).", ephemeral=True)
 
   async def cancel(self, interaction):
     row = await self._order(interaction)
@@ -6741,15 +6793,33 @@ def _build_snipe_embed(channel, history: list[dict], index: int) -> discord.Embe
 
 
 class SnipePagerView(discord.ui.View):
-  """Interactive Back/Next/Refresh/Clear/Close controls for $snipe."""
+  """Interactive Back/Next/Refresh/Clear/Close controls for $snipe and $snipeuser."""
 
-  def __init__(self, author_id: int, channel, index: int, total: int, *, timeout: float = 180):
+  def __init__(
+    self,
+    author_id: int,
+    channel,
+    index: int,
+    total: int,
+    *,
+    filter_user_id: Optional[int] = None,
+    filter_label: Optional[str] = None,
+    timeout: float = 180,
+  ):
     super().__init__(timeout=timeout)
     self.author_id = author_id
     self.channel = channel
     self.index = index
+    self.filter_user_id = filter_user_id
+    self.filter_label = filter_label
     self.message = None
     self._sync_buttons(total)
+
+  def _filtered_history(self) -> list[dict]:
+    history = _snipe_cache.get(self.channel.id, [])
+    if self.filter_user_id is None:
+      return history
+    return [item for item in history if getattr(item.get("author"), "id", None) == self.filter_user_id]
 
   def _sync_buttons(self, total: int) -> None:
     self.back_btn.disabled = total <= 0 or self.index <= 1
@@ -6758,26 +6828,32 @@ class SnipePagerView(discord.ui.View):
   async def _ensure_author(self, interaction: discord.Interaction) -> bool:
     if interaction.user.id != self.author_id:
       await interaction.response.send_message(
-        "⛔ Only the person who ran `$snipe` can use these buttons.",
+        "⛔ Only the person who ran this snipe command can use these buttons.",
         ephemeral=True,
       )
       return False
     return True
 
   async def _update_view(self, interaction: discord.Interaction, new_index: int) -> None:
-    history = _snipe_cache.get(self.channel.id, [])
+    history = self._filtered_history()
     if not history:
       for child in self.children:
         child.disabled = True
       empty_embed = discord.Embed(
         title="📭 No Deleted Messages Found",
-        description="Snipe history for this channel is now empty.",
+        description=(
+          f"No saved deleted messages found for {self.filter_label}."
+          if self.filter_label
+          else "Snipe history for this channel is now empty."
+        ),
         color=discord.Colour.from_rgb(145, 55, 255),
       )
       return await interaction.response.edit_message(embed=empty_embed, view=self)
     self.index = max(1, min(new_index, len(history)))
     self._sync_buttons(len(history))
     embed = _build_snipe_embed(self.channel, history, self.index)
+    if self.filter_label:
+      embed.title = f"Deleted message {self.index} • {self.filter_label}"
     await interaction.response.edit_message(embed=embed, view=self)
 
   @discord.ui.button(label="◀ Back", style=discord.ButtonStyle.secondary)
@@ -6809,12 +6885,23 @@ class SnipePagerView(discord.ui.View):
         "⛔ You need **Manage Messages** permission to clear snipe history.",
         ephemeral=True,
       )
-    removed = len(_snipe_cache.pop(self.channel.id, []))
+    if self.filter_user_id is None:
+      removed = len(_snipe_cache.pop(self.channel.id, []))
+      desc = f"Removed `{removed}` saved deleted message(s) in {self.channel.mention}."
+    else:
+      existing = _snipe_cache.get(self.channel.id, [])
+      kept = [item for item in existing if getattr(item.get("author"), "id", None) != self.filter_user_id]
+      removed = len(existing) - len(kept)
+      if kept:
+        _snipe_cache[self.channel.id] = kept
+      else:
+        _snipe_cache.pop(self.channel.id, None)
+      desc = f"Removed `{removed}` saved deleted message(s) from **{self.filter_label or self.filter_user_id}** in {self.channel.mention}."
     for child in self.children:
       child.disabled = True
     cleared_embed = discord.Embed(
       title="🧹 Channel Snipe History Cleared",
-      description=f"Removed `{removed}` saved deleted message(s) in {self.channel.mention}.",
+      description=desc,
       color=discord.Colour.from_rgb(46, 204, 113),
     )
     await interaction.response.edit_message(embed=cleared_embed, view=self)
@@ -6925,6 +7012,162 @@ async def snipe(ctx, index: int = 1):
   if index < 1:
     return await ctx.reply("Snipe position must be `1` or higher.")
   await send_snipe(ctx, index)
+
+
+def _build_snipeall_embed(channel, history: list[dict], page: int, per_page: int = 10, filter_label: Optional[str] = None) -> discord.Embed:
+  total_pages = max(1, (len(history) + per_page - 1) // per_page)
+  page = max(1, min(page, total_pages))
+  start = (page - 1) * per_page
+  chunk = history[start:start + per_page]
+  lines = []
+  for offset, item in enumerate(chunk, start=start + 1):
+    author = item.get("author")
+    author_text = f"{author.mention}" if author is not None else "Unknown"
+    snippet = (item.get("content") or "*No text content*").replace("\n", " ").strip()
+    if len(snippet) > 90:
+      snippet = snippet[:87] + "..."
+    deleted_ts = int(item["deleted_at"].timestamp())
+    lines.append(f"`#{offset}` {author_text} · <t:{deleted_ts}:R>\n> {snippet}")
+  title = f"🗂️ Deleted Messages ({filter_label})" if filter_label else "🗂️ Deleted Messages Overview"
+  embed = discord.Embed(
+    title=title,
+    description="\n".join(lines) if lines else "No deleted messages recorded.",
+    color=discord.Colour.from_rgb(145, 55, 255),
+  )
+  embed.set_footer(text=f"{channel.name} • Page {page}/{total_pages} • {len(history)} saved • Newest = #1")
+  return embed
+
+
+class SnipeAllPagerView(discord.ui.View):
+  """Paginated overview for $snipeall (10 deleted messages per page)."""
+
+  def __init__(self, author_id: int, channel, page: int, total: int, *, filter_user_id: Optional[int] = None, filter_label: Optional[str] = None, per_page: int = 10, timeout: float = 180):
+    super().__init__(timeout=timeout)
+    self.author_id = author_id
+    self.channel = channel
+    self.page = page
+    self.filter_user_id = filter_user_id
+    self.filter_label = filter_label
+    self.per_page = per_page
+    self.message = None
+    self._sync_buttons(total)
+
+  def _filtered_history(self) -> list[dict]:
+    history = _snipe_cache.get(self.channel.id, [])
+    if self.filter_user_id is None:
+      return history
+    return [item for item in history if getattr(item.get("author"), "id", None) == self.filter_user_id]
+
+  def _sync_buttons(self, total: int) -> None:
+    total_pages = max(1, (total + self.per_page - 1) // self.per_page)
+    self.prev_page.disabled = total <= 0 or self.page <= 1
+    self.next_page.disabled = total <= 0 or self.page >= total_pages
+
+  async def _ensure_author(self, interaction: discord.Interaction) -> bool:
+    if interaction.user.id != self.author_id:
+      await interaction.response.send_message("⛔ Only the person who ran `$snipeall` can use these buttons.", ephemeral=True)
+      return False
+    return True
+
+  async def _update(self, interaction: discord.Interaction, new_page: int) -> None:
+    history = self._filtered_history()
+    if not history:
+      for child in self.children:
+        child.disabled = True
+      return await interaction.response.edit_message(
+        embed=discord.Embed(title="📭 No Deleted Messages Found", color=discord.Colour.from_rgb(145, 55, 255)),
+        view=self,
+      )
+    total_pages = max(1, (len(history) + self.per_page - 1) // self.per_page)
+    self.page = max(1, min(new_page, total_pages))
+    self._sync_buttons(len(history))
+    embed = _build_snipeall_embed(self.channel, history, self.page, self.per_page, self.filter_label)
+    await interaction.response.edit_message(embed=embed, view=self)
+
+  @discord.ui.button(label="◀ Back", style=discord.ButtonStyle.secondary)
+  async def prev_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    await self._update(interaction, self.page - 1)
+
+  @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
+  async def next_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    await self._update(interaction, self.page + 1)
+
+  @discord.ui.button(label="🔄 Refresh", style=discord.ButtonStyle.primary)
+  async def refresh_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    await self._update(interaction, self.page)
+
+  @discord.ui.button(label="✖️ Close", style=discord.ButtonStyle.secondary)
+  async def close_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    try:
+      await interaction.response.defer()
+      if interaction.message is not None:
+        await interaction.message.delete()
+    except discord.HTTPException:
+      pass
+
+  async def on_timeout(self) -> None:
+    for child in self.children:
+      child.disabled = True
+    if self.message is not None:
+      try:
+        await self.message.edit(view=self)
+      except discord.HTTPException:
+        pass
+
+
+@bot.command(name="snipeuser", aliases=["su"], help="Browse deleted messages sent by a specific user. Usage: `$snipeuser @user [index]`.")
+async def snipeuser(ctx, user: discord.User, index: int = 1):
+  if index < 1:
+    return await ctx.reply("Snipe position must be `1` or higher.")
+  history = [item for item in _snipe_cache.get(ctx.channel.id, []) if getattr(item.get("author"), "id", None) == user.id]
+  if not history:
+    return await ctx.reply(
+      embed=discord.Embed(
+        title="📭 No Deleted Messages Found",
+        description=f"No saved deleted messages from {user.mention} in {ctx.channel.mention}.",
+        color=discord.Colour.from_rgb(243, 156, 18),
+      ),
+      allowed_mentions=discord.AllowedMentions.none(),
+    )
+  index = max(1, min(index, len(history)))
+  label = f"@{user.name}"
+  embed = _build_snipe_embed(ctx.channel, history, index)
+  embed.title = f"Deleted message {index} • {label}"
+  view = SnipePagerView(ctx.author.id, ctx.channel, index, len(history), filter_user_id=user.id, filter_label=label)
+  sent = await ctx.reply(embed=embed, view=view, mention_author=True, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False, replied_user=True))
+  view.message = sent
+
+
+@bot.command(name="snipeall", help="Browse a paginated list of deleted messages in this channel. Usage: `$snipeall [@user]`.")
+async def snipeall(ctx, user: Optional[discord.User] = None):
+  history = _snipe_cache.get(ctx.channel.id, [])
+  filter_label = None
+  filter_user_id = None
+  if user is not None:
+    filter_user_id = user.id
+    filter_label = f"@{user.name}"
+    history = [item for item in history if getattr(item.get("author"), "id", None) == user.id]
+  if not history:
+    return await ctx.reply(
+      embed=discord.Embed(
+        title="📭 No Deleted Messages Found",
+        description=(f"No saved deleted messages from {user.mention} in {ctx.channel.mention}." if user else f"No saved deleted messages in {ctx.channel.mention}."),
+        color=discord.Colour.from_rgb(243, 156, 18),
+      ),
+      allowed_mentions=discord.AllowedMentions.none(),
+    )
+  embed = _build_snipeall_embed(ctx.channel, history, 1, 10, filter_label)
+  view = SnipeAllPagerView(ctx.author.id, ctx.channel, 1, len(history), filter_user_id=filter_user_id, filter_label=filter_label)
+  sent = await ctx.reply(embed=embed, view=view, mention_author=True, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False, replied_user=True))
+  view.message = sent
 
 
 @bot.listen("on_message")
@@ -8788,6 +9031,22 @@ async def close_ticket_channel(channel, actor):
     channel,
     {"owner_id": owner_id, "claimed_by": claimed_by, "kind": kind, "closed_by": actor.id},
   )
+  # Save a local auto-transcript archive on disk (keeping last 50 ticket pairs).
+  try:
+    tx_dir = Path(DB_PATH).resolve().parent / ".nebula_transcripts"
+    tx_dir.mkdir(parents=True, exist_ok=True)
+    stamp = closed_at.strftime("%Y%m%d-%H%M%S")
+    (tx_dir / f"ticket-{channel.id}-{stamp}.html").write_bytes(transcript_bytes)
+    (tx_dir / f"ticket-{channel.id}-{stamp}.txt").write_bytes(text_transcript_bytes)
+    for ext in ("html", "txt"):
+      old_files = sorted(tx_dir.glob(f"ticket-*.{ext}"), key=lambda p: p.stat().st_mtime, reverse=True)
+      for stale in old_files[50:]:
+        try:
+          stale.unlink()
+        except OSError:
+          pass
+  except OSError as exc:
+    print(f"[TRANSCRIPT] Local archive write failed for ticket {channel.id}: {exc}")
   message_count_lines = [
     f"<@{user_id}> — **{count}** message(s)"
     for user_id, count in sorted(message_counts.items(), key=lambda item: item[1], reverse=True)
