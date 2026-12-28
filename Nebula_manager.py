@@ -2647,7 +2647,27 @@ async def ping(ctx):
 
 @bot.hybrid_command(description='Show bot information and uptime details.')
 async def botinfo(ctx):
-  await ctx.reply(f"**Nebula Manager**\nPrefix: `{PREFIX}`\nServers: {len(bot.guilds)}\nLibrary: discord.py")
+  seconds = max(0, int(time.time() - START_TIME))
+  days, rem = divmod(seconds, 86400)
+  hours, rem = divmod(rem, 3600)
+  minutes, secs = divmod(rem, 60)
+  uptime_str = f"{days}d {hours}h {minutes}m {secs}s" if days else f"{hours}h {minutes}m {secs}s"
+  embed = discord.Embed(
+    title="🌌 Nebula Manager",
+    colour=discord.Colour.from_rgb(145, 55, 255),
+    timestamp=discord.utils.utcnow(),
+  )
+  bot_user = getattr(bot, "user", None)
+  if bot_user is not None and getattr(bot_user, "display_avatar", None):
+    embed.set_thumbnail(url=bot_user.display_avatar.url)
+  embed.add_field(name="⌨️ Prefix", value=f"`{PREFIX}`", inline=True)
+  embed.add_field(name="🌐 Servers", value=f"`{len(bot.guilds)}`", inline=True)
+  embed.add_field(name="🧰 Commands", value=f"`{len(bot.commands)}`", inline=True)
+  embed.add_field(name="⏱️ Uptime", value=f"`{uptime_str}`", inline=True)
+  embed.add_field(name="🐍 Python", value=f"`{os.sys.version.split()[0]}`", inline=True)
+  embed.add_field(name="📚 Library", value=f"`discord.py {discord.__version__}`", inline=True)
+  embed.set_footer(text="Nebula Manager • Bot Information")
+  await ctx.reply(embed=embed)
 
 
 class UserInfoView(discord.ui.View):
@@ -2790,10 +2810,21 @@ async def channelinfo(ctx):
 
 @bot.hybrid_command(description='Show how long the bot has been online.')
 async def uptime(ctx):
-  seconds = int(time.time() - START_TIME)
-  hours, rem = divmod(seconds, 3600)
-  minutes, seconds = divmod(rem, 60)
-  await ctx.reply(f"⏱️ Uptime: {hours}h {minutes}m {seconds}s")
+  seconds = max(0, int(time.time() - START_TIME))
+  days, rem = divmod(seconds, 86400)
+  hours, rem = divmod(rem, 3600)
+  minutes, secs = divmod(rem, 60)
+  uptime_str = f"{days}d {hours}h {minutes}m {secs}s" if days else f"{hours}h {minutes}m {secs}s"
+  started_ts = int(START_TIME)
+  embed = discord.Embed(
+    title="⏱️ Bot Uptime",
+    colour=discord.Colour.from_rgb(145, 55, 255),
+    timestamp=discord.utils.utcnow(),
+  )
+  embed.add_field(name="🟢 Online For", value=f"**`{uptime_str}`**", inline=True)
+  embed.add_field(name="🕒 Started", value=f"<t:{started_ts}:F>\n(<t:{started_ts}:R>)", inline=True)
+  embed.set_footer(text="Nebula Manager • Live Uptime")
+  await ctx.reply(embed=embed)
 
 
 @bot.hybrid_command(name="afk", description="Set your AFK status.")
@@ -4504,14 +4535,136 @@ async def order_stats(ctx):
   await ctx.reply(embed=embed)
 
 
+class MyOrdersPagerView(discord.ui.View):
+  """Paginated & status-filterable view for $myorders."""
+
+  STATUS_OPTIONS = ["All", "Pending", "Claimed", "Delivered", "Completed", "Cancelled"]
+
+  def __init__(self, ctx, rows: list, *, status_filter: str = "All", per_page: int = 8, timeout: float = 180):
+    super().__init__(timeout=timeout)
+    self.author_id = ctx.author.id
+    self.guild_id = ctx.guild.id
+    self.rows = rows
+    self.status_filter = status_filter
+    self.per_page = per_page
+    self.page = 1
+    self.message = None
+    self._sync_controls()
+
+  def _filtered_rows(self) -> list:
+    if self.status_filter == "All":
+      return self.rows
+    target = self.status_filter.casefold()
+    return [r for r in self.rows if str(r[3] or "").casefold() == target]
+
+  def _build_embed(self) -> discord.Embed:
+    filtered = self._filtered_rows()
+    total_pages = max(1, (len(filtered) + self.per_page - 1) // self.per_page)
+    self.page = max(1, min(self.page, total_pages))
+    start = (self.page - 1) * self.per_page
+    chunk = filtered[start:start + self.per_page]
+    if not chunk:
+      desc = f"You have no orders with status **{self.status_filter}**."
+    else:
+      lines = [
+        f"**#{oid}** • **{status}**\n{str(item)[:100]} — {budget} • <t:{int(created)}:R>"
+        for oid, item, budget, status, created in chunk
+      ]
+      desc = "\n\n".join(lines)[:4000]
+    embed = discord.Embed(
+      title=f"🛍️ Your Shop Orders ({self.status_filter})",
+      description=desc,
+      colour=discord.Colour.from_rgb(145, 55, 255),
+    )
+    embed.set_footer(text=f"Page {self.page}/{total_pages} • {len(filtered)} order(s)")
+    return embed
+
+  def _sync_controls(self) -> None:
+    filtered = self._filtered_rows()
+    total_pages = max(1, (len(filtered) + self.per_page - 1) // self.per_page)
+    self.prev_btn.disabled = self.page <= 1
+    self.next_btn.disabled = self.page >= total_pages
+    for opt in self.status_select.options:
+      opt.default = (opt.value == self.status_filter)
+
+  async def _ensure_author(self, interaction: discord.Interaction) -> bool:
+    if interaction.user.id != self.author_id:
+      await interaction.response.send_message("⛔ Only the person who ran `$myorders` can use these controls.", ephemeral=True)
+      return False
+    return True
+
+  @discord.ui.select(
+    placeholder="Filter by order status…",
+    options=[discord.SelectOption(label=s, value=s) for s in ["All", "Pending", "Claimed", "Delivered", "Completed", "Cancelled"]],
+  )
+  async def status_select(self, interaction: discord.Interaction, select: discord.ui.Select):
+    if not await self._ensure_author(interaction):
+      return
+    self.status_filter = select.values[0]
+    self.page = 1
+    self._sync_controls()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="◀ Back", style=discord.ButtonStyle.secondary)
+  async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.page = max(1, self.page - 1)
+    self._sync_controls()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
+  async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.page += 1
+    self._sync_controls()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="🔄 Refresh", style=discord.ButtonStyle.primary)
+  async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.rows = db.execute(
+      "SELECT id,item,budget,status,created_at FROM shop_orders WHERE guild_id=? AND customer_id=? ORDER BY id DESC LIMIT 100",
+      (self.guild_id, self.author_id),
+    ).fetchall()
+    self._sync_controls()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="✖️ Close", style=discord.ButtonStyle.secondary)
+  async def close_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    try:
+      await interaction.response.defer()
+      if interaction.message is not None:
+        await interaction.message.delete()
+    except discord.HTTPException:
+      pass
+
+  async def on_timeout(self) -> None:
+    for child in self.children:
+      child.disabled = True
+    if self.message is not None:
+      try:
+        await self.message.edit(view=self)
+      except discord.HTTPException:
+        pass
+
+
 @bot.hybrid_command(name="myorders", description="Show your shop order history.")
 @commands.guild_only()
 async def my_orders(ctx):
-  rows=db.execute("SELECT id,item,budget,status,created_at FROM shop_orders WHERE guild_id=? AND customer_id=? ORDER BY id DESC LIMIT 15",(ctx.guild.id,ctx.author.id)).fetchall()
+  rows = db.execute(
+    "SELECT id,item,budget,status,created_at FROM shop_orders WHERE guild_id=? AND customer_id=? ORDER BY id DESC LIMIT 100",
+    (ctx.guild.id, ctx.author.id),
+  ).fetchall()
   if not rows:
     return await ctx.reply("You don't have any recorded orders in this server.")
-  lines=[f"**#{oid}** • **{status}**\n{item[:100]} — {budget} • <t:{int(created)}:R>" for oid,item,budget,status,created in rows]
-  await ctx.reply(embed=discord.Embed(title="🧾 Your Orders",description="\n\n".join(lines)[:4000],colour=discord.Colour.from_rgb(145, 55, 255)))
+  view = MyOrdersPagerView(ctx, rows)
+  sent = await ctx.reply(embed=view._build_embed(), view=view, allowed_mentions=discord.AllowedMentions.none())
+  view.message = sent
 
 
 
@@ -6265,13 +6418,35 @@ async def autoreset_worker():
 
       due_reminders = db.execute("SELECT id,user_id,channel_id,message FROM reminders WHERE remind_at<=?", (now,)).fetchall()
       for reminder_id, user_id, channel_id, message in due_reminders:
+        rem_embed = discord.Embed(
+          title=f"⏰ Reminder #{reminder_id}",
+          description=str(message)[:3900],
+          colour=discord.Colour.from_rgb(145, 55, 255),
+          timestamp=discord.utils.utcnow(),
+        )
+        rem_embed.set_footer(text="Nebula Manager • Reminder")
         channel = bot.get_channel(channel_id)
         if channel:
           try:
-            await channel.send(f"<@{user_id}> ⏰ Reminder: {message}",
-                      allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
+            await channel.send(
+              content=f"<@{user_id}>",
+              embed=rem_embed,
+              allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
+            )
           except discord.HTTPException:
             pass
+        # Also deliver reminder directly in the user's DM.
+        try:
+          target_user = bot.get_user(int(user_id))
+          if target_user is None:
+            target_user = await bot.fetch_user(int(user_id))
+          if target_user is not None:
+            dm_embed = rem_embed.copy()
+            if channel is not None and getattr(channel, "mention", None):
+              dm_embed.add_field(name="📍 Channel", value=channel.mention, inline=True)
+            await target_user.send(embed=dm_embed)
+        except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+          pass
         db.execute("DELETE FROM reminders WHERE id=?", (reminder_id,))
         db.commit()
       due_roles = db.execute(
@@ -6502,21 +6677,129 @@ async def glist(ctx):
   await ctx.reply(output, allowed_mentions=discord.AllowedMentions.none())
 
 
+class ModListPagerView(discord.ui.View):
+  """Reusable paginated embed view for $bans and $muted."""
+
+  def __init__(self, author_id: int, title: str, empty_text: str, loader, *, per_page: int = 10, timeout: float = 180):
+    super().__init__(timeout=timeout)
+    self.author_id = author_id
+    self.title = title
+    self.empty_text = empty_text
+    self.loader = loader
+    self.items: list[str] = []
+    self.per_page = per_page
+    self.page = 1
+    self.message = None
+
+  def _build_embed(self) -> discord.Embed:
+    total_pages = max(1, (len(self.items) + self.per_page - 1) // self.per_page)
+    self.page = max(1, min(self.page, total_pages))
+    start = (self.page - 1) * self.per_page
+    chunk = self.items[start:start + self.per_page]
+    desc = "\n".join(chunk)[:4000] if chunk else self.empty_text
+    embed = discord.Embed(
+      title=self.title,
+      description=desc,
+      colour=discord.Colour.from_rgb(145, 55, 255),
+      timestamp=discord.utils.utcnow(),
+    )
+    embed.set_footer(text=f"Page {self.page}/{total_pages} • {len(self.items)} total")
+    return embed
+
+  def _sync_buttons(self) -> None:
+    total_pages = max(1, (len(self.items) + self.per_page - 1) // self.per_page)
+    self.prev_btn.disabled = self.page <= 1
+    self.next_btn.disabled = self.page >= total_pages
+
+  async def _ensure_author(self, interaction: discord.Interaction) -> bool:
+    if interaction.user.id != self.author_id:
+      await interaction.response.send_message("⛔ Only the person who ran this command can use these buttons.", ephemeral=True)
+      return False
+    return True
+
+  @discord.ui.button(label="◀ Back", style=discord.ButtonStyle.secondary)
+  async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.page = max(1, self.page - 1)
+    self._sync_buttons()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
+  async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.page += 1
+    self._sync_buttons()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="🔄 Refresh", style=discord.ButtonStyle.primary)
+  async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.items = await self.loader()
+    self._sync_buttons()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="✖️ Close", style=discord.ButtonStyle.secondary)
+  async def close_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    try:
+      await interaction.response.defer()
+      if interaction.message is not None:
+        await interaction.message.delete()
+    except discord.HTTPException:
+      pass
+
+  async def on_timeout(self) -> None:
+    for child in self.children:
+      child.disabled = True
+    if self.message is not None:
+      try:
+        await self.message.edit(view=self)
+      except discord.HTTPException:
+        pass
+
+
 @bot.hybrid_command(description='List current server bans.')
 async def bans(ctx):
   await ensure_mod(ctx, "ban_members")
-  entries = [entry async for entry in ctx.guild.bans(limit=100)]
-  if not entries:
-    return await ctx.reply("No banned users found.")
-  lines = [f"• {entry.user} (`{entry.user.id}`)" for entry in entries[:30]]
-  await ctx.reply("**Server bans**\n" + "\n".join(lines))
+  async def _load_bans():
+    entries = [entry async for entry in ctx.guild.bans(limit=100)]
+    result = []
+    for entry in entries:
+      reason = (getattr(entry, "reason", None) or "").strip()
+      line = f"• **{entry.user}** (`{entry.user.id}`)"
+      if reason:
+        line += f" — *{reason[:80]}*"
+      result.append(line)
+    return result
+  view = ModListPagerView(ctx.author.id, "🔨 Server Bans", "No banned users found.", _load_bans)
+  view.items = await _load_bans()
+  view._sync_buttons()
+  sent = await ctx.reply(embed=view._build_embed(), view=view, allowed_mentions=discord.AllowedMentions.none())
+  view.message = sent
 
 
 @bot.hybrid_command(description='List members with active timeouts.')
 async def muted(ctx):
   await ensure_mod(ctx, "moderate_members")
-  timed = [m for m in ctx.guild.members if m.is_timed_out()]
-  await ctx.reply("**Timed-out members:**\n" + ("\n".join(m.mention for m in timed[:40]) or "None"))
+  async def _load_muted():
+    timed = [m for m in ctx.guild.members if m.is_timed_out()]
+    result = []
+    for m in timed:
+      until = getattr(m, "timed_out_until", None)
+      line = f"• {m.mention} (`{m.id}`)"
+      if until is not None:
+        line += f" — expires <t:{int(until.timestamp())}:R>"
+      result.append(line)
+    return result
+  view = ModListPagerView(ctx.author.id, "🔇 Timed-Out Members", "No members are currently timed out.", _load_muted)
+  view.items = await _load_muted()
+  view._sync_buttons()
+  sent = await ctx.reply(embed=view._build_embed(), view=view, allowed_mentions=discord.AllowedMentions.none())
+  view.message = sent
 
 
 
@@ -7623,6 +7906,101 @@ async def editsnipe(ctx):
 
 
 
+class RemindersView(discord.ui.View):
+  """Interactive reminder manager with cancel dropdown, refresh, and close."""
+
+  def __init__(self, author_id: int, rows: list, *, timeout: float = 180):
+    super().__init__(timeout=timeout)
+    self.author_id = author_id
+    self.rows = rows
+    self.message = None
+    self._sync_select()
+
+  def _fetch_rows(self) -> list:
+    return db.execute(
+      "SELECT id,remind_at,message FROM reminders WHERE user_id=? ORDER BY remind_at LIMIT 25",
+      (self.author_id,),
+    ).fetchall()
+
+  def _build_embed(self) -> discord.Embed:
+    if not self.rows:
+      desc = "You don't have any pending reminders."
+    else:
+      lines = [
+        f"`{i}.` **#{rid}** — <t:{int(when)}:R>\n> {str(msg)[:140]}"
+        for i, (rid, when, msg) in enumerate(self.rows, start=1)
+      ]
+      desc = "\n\n".join(lines)[:4000]
+    embed = discord.Embed(
+      title="⏰ Your Active Reminders",
+      description=desc,
+      colour=discord.Colour.from_rgb(145, 55, 255),
+      timestamp=discord.utils.utcnow(),
+    )
+    embed.set_footer(text=f"{len(self.rows)} pending reminder(s) • Fires in channel & DM")
+    return embed
+
+  def _sync_select(self) -> None:
+    if not self.rows:
+      self.cancel_select.options = [discord.SelectOption(label="No pending reminders", value="none")]
+      self.cancel_select.disabled = True
+    else:
+      opts = []
+      for rid, _when, msg in self.rows[:25]:
+        label = f"Cancel #{rid}: {str(msg)[:60]}"
+        opts.append(discord.SelectOption(label=label[:100], value=str(rid)))
+      self.cancel_select.options = opts
+      self.cancel_select.disabled = False
+
+  async def _ensure_author(self, interaction: discord.Interaction) -> bool:
+    if interaction.user.id != self.author_id:
+      await interaction.response.send_message("⛔ Only the owner of these reminders can manage them.", ephemeral=True)
+      return False
+    return True
+
+  @discord.ui.select(placeholder="Select a reminder to cancel…", options=[discord.SelectOption(label="No pending reminders", value="none")])
+  async def cancel_select(self, interaction: discord.Interaction, select: discord.ui.Select):
+    if not await self._ensure_author(interaction):
+      return
+    val = select.values[0]
+    if val == "none":
+      return await interaction.response.defer()
+    rid = int(val)
+    db.execute("DELETE FROM reminders WHERE id=? AND user_id=?", (rid, self.author_id))
+    db.commit()
+    self.rows = self._fetch_rows()
+    self._sync_select()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="🔄 Refresh", style=discord.ButtonStyle.primary)
+  async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    self.rows = self._fetch_rows()
+    self._sync_select()
+    await interaction.response.edit_message(embed=self._build_embed(), view=self)
+
+  @discord.ui.button(label="✖️ Close", style=discord.ButtonStyle.secondary)
+  async def close_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    if not await self._ensure_author(interaction):
+      return
+    try:
+      await interaction.response.defer()
+      if interaction.message is not None:
+        await interaction.message.delete()
+    except discord.HTTPException:
+      pass
+
+  async def on_timeout(self) -> None:
+    for child in self.children:
+      child.disabled = True
+    if self.message is not None:
+      try:
+        await self.message.edit(view=self)
+      except discord.HTTPException:
+        pass
+
+
 @discord.app_commands.describe(duration='How long it lasts, such as 10m, 2h, or 1d.')
 @bot.hybrid_command(description='Create a personal reminder.')
 async def remind(ctx, duration: str, *, message: str):
@@ -7631,19 +8009,15 @@ async def remind(ctx, duration: str, *, message: str):
   cur = db.execute("INSERT INTO reminders (user_id,channel_id,remind_at,message) VALUES (?,?,?,?)",
            (ctx.author.id, ctx.channel.id, due, message[:1000]))
   db.commit()
-  await ctx.reply(f"⏰ Reminder **#{cur.lastrowid}** set for <t:{int(due)}:R>.")
+  await ctx.reply(f"⏰ Reminder **#{cur.lastrowid}** set for <t:{int(due)}:R> (will notify you here and via DM).")
 
 @bot.hybrid_command(name="reminders", description='List your active reminders.')
 async def reminders_list(ctx):
-  rows = db.execute("SELECT id,remind_at,message FROM reminders WHERE user_id=? ORDER BY remind_at LIMIT 15",
+  rows = db.execute("SELECT id,remind_at,message FROM reminders WHERE user_id=? ORDER BY remind_at LIMIT 25",
            (ctx.author.id,)).fetchall()
-  if not rows:
-    return await ctx.reply("You don't have any pending reminders.")
-  lines = [f"**#{rid}** — <t:{int(when)}:R> — {str(message)[:140]}" for rid, when, message in rows]
-  output = "⏰ **Your pending reminders**\n" + "\n".join(lines)
-  if len(output) > 1900:
-    output = output[:1900].rsplit("\n", 1)[0] + "\n…"
-  await ctx.reply(output, allowed_mentions=discord.AllowedMentions.none())
+  view = RemindersView(ctx.author.id, rows)
+  sent = await ctx.reply(embed=view._build_embed(), view=view, allowed_mentions=discord.AllowedMentions.none())
+  view.message = sent
 
 @discord.app_commands.describe(reminder_id='The ID of the reminder to cancel.')
 @bot.hybrid_command(name="cancelreminder", description='Cancel one of your reminders.')

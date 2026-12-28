@@ -882,16 +882,17 @@ def test_bug1_bot_db_path_env_and_default_fallback(tmp_path, monkeypatch):
 
 
 def test_bug3_botinfo_single_dollar_prefix(bot_mod):
-    """BUG-3: Verify $botinfo / /botinfo renders Prefix: `$` without double dollar."""
+    """BUG-3: Verify $botinfo / /botinfo renders single `$` prefix in its embed without double dollar."""
     import asyncio
     from unittest.mock import AsyncMock, MagicMock
 
     ctx = MagicMock()
     ctx.reply = AsyncMock()
     asyncio.run(bot_mod.botinfo.callback(ctx))
-    sent = ctx.reply.call_args.args[0]
-    assert "Prefix: `$`" in sent
-    assert "$$" not in sent
+    embed = ctx.reply.call_args.kwargs["embed"]
+    fields = {f.name: f.value for f in embed.fields}
+    assert any("Prefix" in k and v == "`$`" for k, v in fields.items())
+    assert all("$$" not in v for v in fields.values())
 
 
 def test_bug4_roles_line_boundary_chunking(bot_mod):
