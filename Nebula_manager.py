@@ -158,8 +158,13 @@ db.execute("""CREATE TABLE IF NOT EXISTS giveaway_entries (
 )""")
 db.execute("""CREATE TABLE IF NOT EXISTS reminders (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
-  channel_id INTEGER NOT NULL, remind_at REAL NOT NULL, message TEXT NOT NULL
+  channel_id INTEGER NOT NULL, remind_at REAL NOT NULL, message TEXT NOT NULL,
+  confirm_message_id INTEGER
 )""")
+try:
+  db.execute("ALTER TABLE reminders ADD COLUMN confirm_message_id INTEGER")
+except sqlite3.OperationalError:
+  pass
 db.execute("""CREATE TABLE IF NOT EXISTS suggestion_settings (
   guild_id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL
 )""")
@@ -6416,8 +6421,8 @@ async def autoreset_worker():
         db.execute("DELETE FROM tempbans WHERE guild_id=? AND user_id=?", (guild_id, user_id))
         db.commit()
 
-      due_reminders = db.execute("SELECT id,user_id,channel_id,message FROM reminders WHERE remind_at<=?", (now,)).fetchall()
-      for reminder_id, user_id, channel_id, message in due_reminders:
+      due_reminders = db.execute("SELECT id,user_id,channel_id,message,confirm_message_id FROM reminders WHERE remind_at<=?", (now,)).fetchall()
+      for reminder_id, user_id, channel_id, message, confirm_message_id in due_reminders:
         rem_embed = discord.Embed(
           title=f"⏰ Reminder #{reminder_id}",
           description=str(message)[:3900],
@@ -6436,6 +6441,7 @@ async def autoreset_worker():
           except discord.HTTPException:
             pass
         # Also deliver reminder directly in the user's DM.
+        dm_sent = False
         try:
           target_user = bot.get_user(int(user_id))
           if target_user is None:
@@ -6445,8 +6451,20 @@ async def autoreset_worker():
             if channel is not None and getattr(channel, "mention", None):
               dm_embed.add_field(name="📍 Channel", value=channel.mention, inline=True)
             await target_user.send(embed=dm_embed)
+            dm_sent = True
         except (discord.Forbidden, discord.NotFound, discord.HTTPException):
           pass
+        # Update the original confirmation message to mark the reminder as done.
+        if channel is not None and confirm_message_id:
+          try:
+            confirm_msg = await channel.fetch_message(int(confirm_message_id))
+            delivery_note = "here and via DM" if dm_sent else "here (DMs closed)"
+            await confirm_msg.edit(
+              content=f"✅ Reminder **#{reminder_id}** done! Notified you {delivery_note}.",
+              allowed_mentions=discord.AllowedMentions.none(),
+            )
+          except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            pass
         db.execute("DELETE FROM reminders WHERE id=?", (reminder_id,))
         db.commit()
       due_roles = db.execute(
@@ -8009,7 +8027,10 @@ async def remind(ctx, duration: str, *, message: str):
   cur = db.execute("INSERT INTO reminders (user_id,channel_id,remind_at,message) VALUES (?,?,?,?)",
            (ctx.author.id, ctx.channel.id, due, message[:1000]))
   db.commit()
-  await ctx.reply(f"⏰ Reminder **#{cur.lastrowid}** set for <t:{int(due)}:R> (will notify you here and via DM).")
+  sent = await ctx.reply(f"⏰ Reminder **#{cur.lastrowid}** set for <t:{int(due)}:R> (will notify you here and via DM).")
+  if sent is not None and getattr(sent, "id", None):
+    db.execute("UPDATE reminders SET confirm_message_id=? WHERE id=?", (sent.id, cur.lastrowid))
+    db.commit()
 
 @bot.hybrid_command(name="reminders", description='List your active reminders.')
 async def reminders_list(ctx):
