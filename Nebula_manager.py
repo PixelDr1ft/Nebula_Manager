@@ -16388,6 +16388,20 @@ async def leave_server(ctx, server_id: int):
 async def on_guild_join(guild: discord.Guild):
   """Alert the bot owner via DM whenever the bot is added to a new server."""
   _, owner_id = _get_error_alert_settings()
+  inviter_text = "Unknown (no View Audit Log permission)"
+  me = guild.me or (guild.get_member(bot.user.id) if getattr(bot, "user", None) else None)
+  if me and me.guild_permissions.view_audit_log:
+    try:
+      async for entry in guild.audit_logs(limit=5, action=discord.AuditLogAction.bot_add):
+        target_id = getattr(entry.target, "id", None)
+        if getattr(bot, "user", None) and target_id == bot.user.id and entry.user is not None:
+          inviter_text = f"{entry.user.mention} (`{entry.user.id}`)"
+          break
+      else:
+        inviter_text = "Unknown (not found in recent audit log)"
+    except (discord.Forbidden, discord.HTTPException):
+      inviter_text = "Unknown (audit log unavailable)"
+
   embed = discord.Embed(
     title="🚨 Bot Added to a New Server!",
     colour=discord.Colour.from_rgb(243, 156, 18),
@@ -16396,6 +16410,7 @@ async def on_guild_join(guild: discord.Guild):
   embed.add_field(name="🌐 Server", value=f"**{guild.name}** (`{guild.id}`)", inline=False)
   embed.add_field(name="👥 Members", value=f"`{getattr(guild, 'member_count', '?')}`", inline=True)
   embed.add_field(name="👑 Server Owner", value=f"<@{guild.owner_id}> (`{guild.owner_id}`)", inline=True)
+  embed.add_field(name="📨 Invited By", value=inviter_text, inline=False)
   embed.add_field(
     name="🛡️ Actions",
     value=f"`$serverinvite {guild.id}` (get invite if permitted)\n`$leaveserver {guild.id}` (remove bot)",
