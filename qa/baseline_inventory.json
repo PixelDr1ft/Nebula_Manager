@@ -1,8 +1,8 @@
 {
   "source_file": "Nebula_manager.py",
   "counts": {
-    "total_commands": 252,
-    "prefix": 130,
+    "total_commands": 253,
+    "prefix": 131,
     "hybrid": 98,
     "slash": 24,
     "events": 6,
@@ -48,7 +48,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Ask the configured AI assistant a question.",
-      "lineno": 13730
+      "lineno": 13795
     },
     {
       "name": "aioff",
@@ -61,7 +61,7 @@
       "category": "\u2699\ufe0f Automation & Setup",
       "default_permission": "administrator",
       "description": "Main Owner: disable AI server-wide, or in a specific #channel / channel ID / category ID.",
-      "lineno": 13467
+      "lineno": 13522
     },
     {
       "name": "aion",
@@ -74,7 +74,7 @@
       "category": "\u2699\ufe0f Automation & Setup",
       "default_permission": "administrator",
       "description": "Main Owner: enable the AI assistant for the server or a specific channel/category.",
-      "lineno": 13385
+      "lineno": 13440
     },
     {
       "name": "aistatus",
@@ -85,7 +85,7 @@
       "category": "\u2699\ufe0f Automation & Setup",
       "default_permission": "manage_guild",
       "description": "Show the current AI assistant status, active model, and disabled channels/categories.",
-      "lineno": 13524
+      "lineno": 13579
     },
     {
       "name": "auditclear",
@@ -500,7 +500,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Guess a number or test a range (example: 1-20).",
-      "lineno": 14580
+      "lineno": 14645
     },
     {
       "name": "guesshint",
@@ -511,7 +511,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Give a hint for the active number game.",
-      "lineno": 14696
+      "lineno": 14761
     },
     {
       "name": "guessleaderboard",
@@ -524,7 +524,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Show the all-time number game leaderboard.",
-      "lineno": 14760
+      "lineno": 14825
     },
     {
       "name": "guessstart",
@@ -538,7 +538,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Start a number guessing game in this channel.",
-      "lineno": 14525
+      "lineno": 14590
     },
     {
       "name": "guessstop",
@@ -549,7 +549,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Stop the active number game in this channel.",
-      "lineno": 14713
+      "lineno": 14778
     },
     {
       "name": "help",
@@ -953,7 +953,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "manage_roles",
       "description": "Create a reaction-role mapping for a message.",
-      "lineno": 13778
+      "lineno": 13843
     },
     {
       "name": "say",
@@ -1266,7 +1266,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Check your or another member's activity XP and next role.",
-      "lineno": 15886
+      "lineno": 15951
     },
     {
       "name": "activityoff",
@@ -1277,7 +1277,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Disable server activity XP & auto-roles.",
-      "lineno": 15953
+      "lineno": 16018
     },
     {
       "name": "activityon",
@@ -1288,7 +1288,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Enable server activity XP & auto-roles.",
-      "lineno": 15940
+      "lineno": 16005
     },
     {
       "name": "activityrole",
@@ -1302,7 +1302,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Set or update an activity role threshold. Usage: `$activityrole <xp> <@role>`.",
-      "lineno": 15868
+      "lineno": 15933
     },
     {
       "name": "activitysetup",
@@ -1313,7 +1313,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Create default activity milestone roles and enable auto-assignment.",
-      "lineno": 15826
+      "lineno": 15891
     },
     {
       "name": "activitytop",
@@ -1326,7 +1326,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "View the server activity XP leaderboard.",
-      "lineno": 15928
+      "lineno": 15993
     },
     {
       "name": "add",
@@ -1340,6 +1340,19 @@
       "default_permission": "manage_channels",
       "description": "Add a member to the current ticket.",
       "lineno": 10807
+    },
+    {
+      "name": "aireset",
+      "callback": "ai_reset",
+      "type": "prefix",
+      "aliases": [
+        "forgetai"
+      ],
+      "params": [],
+      "category": "Uncategorized",
+      "default_permission": "use_application_commands",
+      "description": "Clear your recent AI chat memory in this channel.",
+      "lineno": 13784
     },
     {
       "name": "alert",
@@ -1602,7 +1615,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Show whether owner DM bug/error alerts are ON or OFF.",
-      "lineno": 16280
+      "lineno": 16345
     },
     {
       "name": "erroralertoff",
@@ -1613,7 +1626,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Turn OFF owner DM alerts for command bugs/errors.",
-      "lineno": 16304
+      "lineno": 16369
     },
     {
       "name": "erroralerton",
@@ -1624,7 +1637,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Turn ON owner DM alerts for command bugs/errors.",
-      "lineno": 16296
+      "lineno": 16361
     },
     {
       "name": "footertext",
@@ -1650,7 +1663,7 @@
       "category": "Uncategorized",
       "default_permission": "administrator",
       "description": "",
-      "lineno": 16525
+      "lineno": 16605
     },
     {
       "name": "forcestop",
@@ -1661,7 +1674,7 @@
       "category": "Uncategorized",
       "default_permission": "administrator",
       "description": "",
-      "lineno": 16515
+      "lineno": 16595
     },
     {
       "name": "guessdaily",
@@ -1672,7 +1685,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Show today's number game leaderboard.",
-      "lineno": 14766
+      "lineno": 14831
     },
     {
       "name": "health",
@@ -1683,7 +1696,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Show live bot, SQLite, backup, and Gemini AI health diagnostics.",
-      "lineno": 15647
+      "lineno": 15712
     },
     {
       "name": "hide",
@@ -1732,7 +1745,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Owner only: make the bot leave a server by ID.",
-      "lineno": 16376
+      "lineno": 16441
     },
     {
       "name": "lockdown",
@@ -2104,7 +2117,7 @@
       "category": "\ud83d\udee0\ufe0f Utility & Info",
       "default_permission": "use_application_commands",
       "description": "Check who reacted to a message. Use $rc, $rc @member, $rc <message link/ID>, or $rc @member <message link/ID>.",
-      "lineno": 13936
+      "lineno": 14001
     },
     {
       "name": "remove",
@@ -2261,7 +2274,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Owner only: DM a temporary 1-use invite link for a server if permitted.",
-      "lineno": 16342
+      "lineno": 16407
     },
     {
       "name": "servers",
@@ -2274,7 +2287,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Owner only: list every server the bot is currently in.",
-      "lineno": 16315
+      "lineno": 16380
     },
     {
       "name": "setlogchannel",
@@ -2313,7 +2326,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_guild",
       "description": "Generate an AI executive health report for Nebula Shop orders, tickets, and restocks.",
-      "lineno": 13572
+      "lineno": 13627
     },
     {
       "name": "slowmodeoff",
@@ -2695,7 +2708,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Play Tic Tac Toe: $ttt | $ttt @member | $ttt @player1 @player2",
-      "lineno": 15439
+      "lineno": 15504
     },
     {
       "name": "tttmode",
@@ -2708,7 +2721,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "administrator",
       "description": "Enable or disable Tic Tac Toe: $tttmode on/off",
-      "lineno": 15391
+      "lineno": 15456
     },
     {
       "name": "tttp",
@@ -2719,7 +2732,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Send a public Tic Tac Toe panel for two members to join.",
-      "lineno": 15431
+      "lineno": 15496
     },
     {
       "name": "ultraimmune",
@@ -3194,27 +3207,27 @@
   "events": [
     {
       "name": "on_message",
-      "lineno": 14029
+      "lineno": 14094
     },
     {
       "name": "on_raw_reaction_add",
-      "lineno": 14403
+      "lineno": 14468
     },
     {
       "name": "on_raw_reaction_remove",
-      "lineno": 14432
+      "lineno": 14497
     },
     {
       "name": "on_ready",
-      "lineno": 15977
+      "lineno": 16042
     },
     {
       "name": "on_command_error",
-      "lineno": 16081
+      "lineno": 16146
     },
     {
       "name": "on_guild_join",
-      "lineno": 16388
+      "lineno": 16453
     }
   ],
   "ui_views_and_modals": [
@@ -3715,7 +3728,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 13798,
+      "lineno": 13863,
       "components": [
         {
           "method": "previous_button",
@@ -3732,7 +3745,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 14898,
+      "lineno": 14963,
       "components": []
     },
     {
@@ -3740,7 +3753,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 15245,
+      "lineno": 15310,
       "components": [
         {
           "method": "accept",
@@ -3757,7 +3770,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 15273,
+      "lineno": 15338,
       "components": [
         {
           "method": "join_game",
@@ -3770,7 +3783,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 15322,
+      "lineno": 15387,
       "components": [
         {
           "method": "accept",
@@ -3787,7 +3800,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 15611,
+      "lineno": 15676,
       "components": [
         {
           "method": "refresh_btn",
@@ -3804,7 +3817,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 15732,
+      "lineno": 15797,
       "components": [
         {
           "method": "prev_btn",

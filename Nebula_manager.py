@@ -11916,6 +11916,37 @@ AI_RETRY_BASE_DELAY_SECONDS = 1.0
 AI_MODEL_CACHE_TTL_SECONDS = 3600.0
 AI_MAX_OUTPUT_TOKENS = 1024
 AI_TEMPERATURE = 0.4
+AI_MEMORY_MAX_MESSAGES = 8
+AI_MEMORY_TTL_SECONDS = 900.0
+_ai_chat_memory: dict[tuple[int, int], tuple[float, list[dict[str, str]]]] = {}
+
+
+def _get_ai_memory_messages(channel_id: Optional[int], user_id: Optional[int]) -> list[dict[str, str]]:
+  if not channel_id or not user_id:
+    return []
+  entry = _ai_chat_memory.get((int(channel_id), int(user_id)))
+  if not entry:
+    return []
+  updated_at, msgs = entry
+  if time.time() - updated_at > AI_MEMORY_TTL_SECONDS:
+    _ai_chat_memory.pop((int(channel_id), int(user_id)), None)
+    return []
+  return list(msgs[-AI_MEMORY_MAX_MESSAGES:])
+
+
+def _record_ai_memory_turn(channel_id: Optional[int], user_id: Optional[int], user_text: str, assistant_text: str) -> None:
+  if not channel_id or not user_id:
+    return
+  key = (int(channel_id), int(user_id))
+  now = time.time()
+  existing = _get_ai_memory_messages(channel_id, user_id)
+  existing.append({"role": "user", "content": str(user_text)[:900]})
+  existing.append({"role": "assistant", "content": str(assistant_text)[:1200]})
+  _ai_chat_memory[key] = (now, existing[-AI_MEMORY_MAX_MESSAGES:])
+  if len(_ai_chat_memory) > 400:
+    stale_keys = [k for k, (ts, _) in _ai_chat_memory.items() if now - ts > AI_MEMORY_TTL_SECONDS]
+    for k in stale_keys:
+      _ai_chat_memory.pop(k, None)
 AI_OWNER_ID = 1390380473913573426
 AI_OWNER_MENTION = f"<@{AI_OWNER_ID}>"
 TICKET_PANEL_CHANNEL_ID = 1523349331959222375
@@ -12636,9 +12667,24 @@ def _build_ai_system_prompt(
   else:
     caller_context_line = f"Current speaker: unknown Discord user, verified_owner={caller_is_verified_owner}.\n"
 
+  live_stats_suffix = ""
+  if guild is not None:
+    try:
+      mem_cnt = getattr(guild, "member_count", None)
+      open_tix = db.execute("SELECT COUNT(*) FROM tickets WHERE guild_id=?", (guild.id,)).fetchone()[0]
+      active_ord = db.execute("SELECT COUNT(*) FROM shop_orders WHERE guild_id=? AND status NOT IN ('Completed','Cancelled')", (guild.id,)).fetchone()[0]
+      parts = []
+      if mem_cnt is not None:
+        parts.append(f"Members: `{mem_cnt}`")
+      parts.append(f"Open tickets: `{open_tix}`")
+      parts.append(f"Active orders: `{active_ord}`")
+      live_stats_suffix = " | " + " | ".join(parts)
+    except Exception:
+      live_stats_suffix = ""
+
   return (
     "You are Nebula Manager, the official Discord bot of Nebula Shop.\n"
-    f"Context (only reference when relevant to a server/bot question): Discord server `{server_name}` | Bot name: `Nebula Manager` | Command prefix: `{active_prefix}`.\n"
+    f"Context (only reference when relevant to a server/bot question): Discord server `{server_name}` | Bot name: `Nebula Manager` | Command prefix: `{active_prefix}`{live_stats_suffix}.\n"
     f"{caller_context_line}\n"
     "Adaptive response length & formatting rules (judge the complexity and intent of each question first):\n"
     "A. Direct / simple questions (simple calculations, definitions, unit/currency conversions, short factual queries):\n"
@@ -13032,9 +13078,15 @@ async def _run_ai_completion(
   if reply_context:
     user_content = f"Referenced message:\n{reply_context[:1200]}\n\nUser question:\n{user_content}"
 
+  ch_id = getattr(getattr(ctx, "channel", None), "id", None) if ctx is not None else None
+  author_id = getattr(effective_author, "id", None)
+  use_memory = system_override is None and bool(ch_id and author_id)
+  history_messages = _get_ai_memory_messages(ch_id, author_id) if use_memory else []
+
   base_request_kwargs = {
     "messages": [
       {"role": "system", "content": system_prompt},
+      *history_messages,
       {"role": "user", "content": user_content},
     ],
     "max_tokens": int(max_tokens) if max_tokens is not None else AI_MAX_OUTPUT_TOKENS,
@@ -13256,7 +13308,10 @@ async def _run_ai_completion(
       raise AIUserFacingError("⚠️ I received an invalid action format from the AI. Please try again.")
     return await _execute_ai_discord_action(ctx, args)
 
-  return (msg.content or "I couldn't generate a response.").strip()[:5500]
+  final_reply = (msg.content or "I couldn't generate a response.").strip()[:5500]
+  if use_memory and final_reply:
+    _record_ai_memory_turn(ch_id, author_id, question, final_reply)
+  return final_reply
 
 
 async def _generate_ai_writer_text(
@@ -13723,6 +13778,16 @@ async def _send_ai_command_reply(ctx: commands.Context, content: str, query_text
   await ctx.send(prefix + chunks[0], allowed_mentions=author_only_mentions)
   for extra in chunks[1:]:
     await ctx.send(extra, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.command(name="aireset", aliases=["forgetai"], help="Clear your recent AI chat memory in this channel.")
+async def ai_reset(ctx):
+  ch_id = getattr(ctx.channel, "id", None)
+  removed = _ai_chat_memory.pop((int(ch_id), int(ctx.author.id)), None) if ch_id else None
+  if removed:
+    await ctx.reply("🧹 Cleared your recent chat memory in this channel.", mention_author=False)
+  else:
+    await ctx.reply("You don't have any saved chat memory in this channel yet.", mention_author=False)
 
 
 @bot.hybrid_command(name="ai", description='Ask the configured AI assistant a question.')
