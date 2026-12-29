@@ -426,6 +426,11 @@ db.execute("""CREATE TABLE IF NOT EXISTS activity_roles (
   guild_id INTEGER NOT NULL, role_id INTEGER NOT NULL, min_xp INTEGER NOT NULL, role_name TEXT NOT NULL,
   PRIMARY KEY (guild_id, role_id)
 )""")
+db.execute("""CREATE TABLE IF NOT EXISTS error_alert_config (
+  id INTEGER PRIMARY KEY CHECK (id=1),
+  enabled INTEGER NOT NULL DEFAULT 1,
+  owner_id INTEGER NOT NULL DEFAULT 1390380473913573426
+)""")
 db.commit()
 
 
@@ -16131,6 +16136,15 @@ async def on_command_error(ctx, error):
     print(f"Command error: {repr(error)}")
     original_error = getattr(error, "original", error)
     message = str(original_error).strip()[:1000] or "An unexpected error occurred while running this command."
+    cmd_label = f"{prefix_value}{ctx.command.qualified_name}" if ctx.command else f"{prefix_value}{ctx.invoked_with or 'command'}"
+    await _send_owner_error_alert(
+      cmd_label,
+      original_error,
+      guild=ctx.guild,
+      channel=ctx.channel,
+      user=ctx.author,
+      source="prefix",
+    )
 
   # Show a consistent, readable usage card for every prefix-command error.
   command = ctx.command
@@ -16172,6 +16186,122 @@ async def on_command_error(ctx, error):
     except discord.HTTPException:
       pass
 
+
+
+ERROR_ALERT_DEFAULT_OWNER_ID = int((os.getenv("ERROR_ALERT_OWNER_ID") or "1390380473913573426").strip() or "1390380473913573426")
+ERROR_ALERT_COOLDOWN_SECONDS = 60
+_error_alert_last_sent: dict[tuple[str, str], float] = {}
+
+
+def _get_error_alert_settings() -> tuple[bool, int]:
+  row = db.execute("SELECT enabled, owner_id FROM error_alert_config WHERE id=1").fetchone()
+  if not row:
+    return True, ERROR_ALERT_DEFAULT_OWNER_ID
+  return bool(row[0]), int(row[1] or ERROR_ALERT_DEFAULT_OWNER_ID)
+
+
+def _set_error_alert_enabled(enabled: bool) -> None:
+  _, owner_id = _get_error_alert_settings()
+  db.execute(
+    "INSERT INTO error_alert_config (id, enabled, owner_id) VALUES (1, ?, ?) "
+    "ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled",
+    (1 if enabled else 0, owner_id),
+  )
+  db.commit()
+
+
+async def _send_owner_error_alert(
+  command_name: str,
+  error: BaseException,
+  *,
+  guild: Optional[discord.Guild] = None,
+  channel=None,
+  user=None,
+  source: str = "prefix",
+) -> None:
+  """DM the Main Owner (and log channel for prefix errors) on unexpected command bugs/errors only."""
+  enabled, owner_id = _get_error_alert_settings()
+  if not enabled:
+    return
+  err_type = type(error).__name__
+  now = time.time()
+  cooldown_key = (str(command_name), err_type)
+  if now - _error_alert_last_sent.get(cooldown_key, 0.0) < ERROR_ALERT_COOLDOWN_SECONDS:
+    return
+  _error_alert_last_sent[cooldown_key] = now
+
+  raw_msg = str(error).strip() or "No error message provided."
+  try:
+    safe_msg = _sanitize_ai_error_text(raw_msg)
+  except Exception:
+    safe_msg = raw_msg
+  safe_msg = safe_msg[:1000]
+
+  embed = discord.Embed(
+    title="🚨 Command Bug / Error Alert",
+    colour=discord.Colour.from_rgb(231, 76, 60),
+    timestamp=discord.utils.utcnow(),
+  )
+  embed.add_field(name="⌨️ Command", value=f"`{str(command_name)[:100]}` ({source})", inline=True)
+  embed.add_field(name="❗ Error Type", value=f"`{err_type}`", inline=True)
+  if guild is not None:
+    embed.add_field(name="🌐 Server", value=f"{guild.name} (`{guild.id}`)", inline=False)
+  if channel is not None:
+    ch_text = getattr(channel, "mention", None) or f"`#{getattr(channel, 'name', 'unknown')}`"
+    embed.add_field(name="📍 Channel", value=str(ch_text)[:120], inline=True)
+  if user is not None:
+    embed.add_field(name="👤 User", value=f"{user} (`{getattr(user, 'id', '?')}`)", inline=True)
+  embed.add_field(name="📝 Details", value=f"```{safe_msg[:950]}```", inline=False)
+  embed.set_footer(text="Nebula Manager • Error Alerts • Turn off with $erroralertoff")
+
+  try:
+    owner_user = bot.get_user(owner_id)
+    if owner_user is None:
+      owner_user = await bot.fetch_user(owner_id)
+    if owner_user is not None:
+      await owner_user.send(embed=embed)
+  except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+    pass
+
+  if source == "prefix" and BOT_COMMAND_LOG_CHANNEL_ID:
+    log_ch = bot.get_channel(BOT_COMMAND_LOG_CHANNEL_ID)
+    if isinstance(log_ch, discord.TextChannel):
+      try:
+        await log_ch.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+      except discord.HTTPException:
+        pass
+
+
+@bot.command(name="erroralert", help="Show whether owner DM bug/error alerts are ON or OFF.")
+@commands.guild_only()
+async def error_alert_status(ctx):
+  await ensure_main_owner(ctx)
+  enabled, owner_id = _get_error_alert_settings()
+  embed = discord.Embed(
+    title="🚨 Error & Bug DM Alerts",
+    colour=discord.Colour.from_rgb(46, 204, 113) if enabled else discord.Colour.from_rgb(149, 165, 166),
+  )
+  embed.add_field(name="Status", value="🟢 **ON**" if enabled else "⚪ **OFF**", inline=True)
+  embed.add_field(name="Alert Recipient", value=f"<@{owner_id}> (`{owner_id}`)", inline=True)
+  embed.add_field(name="Anti-Spam Cooldown", value=f"`{ERROR_ALERT_COOLDOWN_SECONDS}s` per command/error", inline=True)
+  embed.set_footer(text="Use $erroralerton or $erroralertoff • Only real bugs/errors trigger alerts")
+  await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.command(name="erroralerton", help="Turn ON owner DM alerts for command bugs/errors.")
+@commands.guild_only()
+async def error_alert_on(ctx):
+  await ensure_main_owner(ctx)
+  _set_error_alert_enabled(True)
+  await ctx.reply("🟢 **Error & bug DM alerts are now ON.** You'll only be alerted for real command errors/bugs (not typos, cooldowns, or permission denials).")
+
+
+@bot.command(name="erroralertoff", help="Turn OFF owner DM alerts for command bugs/errors.")
+@commands.guild_only()
+async def error_alert_off(ctx):
+  await ensure_main_owner(ctx)
+  _set_error_alert_enabled(False)
+  await ctx.reply("⚪ **Error & bug DM alerts are now OFF.**")
 
 
 @bot.tree.error
@@ -16219,6 +16349,15 @@ async def log_slash_command_error(interaction: discord.Interaction, error: disco
     return
 
   print(f"[SLASH ERROR] /{command_name}: {type(original).__name__}: {original}")
+  if not isinstance(original, (discord.app_commands.CommandOnCooldown, discord.app_commands.TransformerError, commands.UserInputError)):
+    await _send_owner_error_alert(
+      f"/{command_name}",
+      original,
+      guild=interaction.guild,
+      channel=interaction.channel,
+      user=interaction.user,
+      source="slash",
+    )
   if not interaction.response.is_done():
     try:
       await interaction.response.send_message(
