@@ -16307,6 +16307,109 @@ async def error_alert_off(ctx):
   await ctx.reply("⚪ **Error & bug DM alerts are now OFF.**")
 
 
+def _is_bot_owner_id(user_id: int) -> bool:
+  return int(user_id) == ERROR_ALERT_DEFAULT_OWNER_ID
+
+
+@bot.command(name="servers", aliases=["guilds"], help="Owner only: list every server the bot is currently in.")
+async def list_bot_servers(ctx):
+  if not _is_bot_owner_id(ctx.author.id):
+    return await ctx.reply("⛔ Only the bot owner can view the server list.", mention_author=False)
+  guilds = sorted(bot.guilds, key=lambda g: (getattr(g, "member_count", 0) or 0), reverse=True)
+  if not guilds:
+    return await ctx.reply("The bot is not in any servers.")
+  lines = []
+  for g in guilds:
+    me = g.me or g.get_member(bot.user.id) if getattr(bot, "user", None) else None
+    can_inv = bool(me and (me.guild_permissions.manage_guild or any(ch.permissions_for(me).create_instant_invite for ch in getattr(g, "text_channels", ()))))
+    inv_flag = "✅ invite ok" if can_inv else "❌ no invite perm"
+    joined = f"<t:{int(me.joined_at.timestamp())}:R>" if (me and getattr(me, "joined_at", None)) else "unknown"
+    lines.append(
+      f"• **{g.name}** (`{g.id}`)\n"
+      f"  Members: `{getattr(g, 'member_count', '?')}` • Owner: `<@{g.owner_id}>` (`{g.owner_id}`) • Joined: {joined} • {inv_flag}"
+    )
+  embed = discord.Embed(
+    title=f"🌐 Nebula Manager Servers ({len(guilds)})",
+    description="\n\n".join(lines)[:4000],
+    colour=discord.Colour.from_rgb(145, 55, 255),
+    timestamp=discord.utils.utcnow(),
+  )
+  embed.set_footer(text="Use $serverinvite <id> (DMs you link if permitted) or $leaveserver <id>")
+  await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+
+@bot.command(name="serverinvite", help="Owner only: DM a temporary 1-use invite link for a server if permitted.")
+async def server_invite(ctx, server_id: int):
+  if not _is_bot_owner_id(ctx.author.id):
+    return await ctx.reply("⛔ Only the bot owner can use this command.", mention_author=False)
+  guild = bot.get_guild(server_id)
+  if guild is None:
+    return await ctx.reply(f"❌ I am not in server `{server_id}`.")
+  me = guild.me or (guild.get_member(bot.user.id) if getattr(bot, "user", None) else None)
+  invite_url = None
+  if me and me.guild_permissions.manage_guild:
+    try:
+      existing = await guild.invites()
+      if existing:
+        invite_url = existing[0].url
+    except (discord.Forbidden, discord.HTTPException):
+      pass
+  if invite_url is None and me:
+    for ch in getattr(guild, "text_channels", ()):
+      if ch.permissions_for(me).create_instant_invite:
+        try:
+          inv = await ch.create_invite(max_age=600, max_uses=1, unique=True, reason="Bot owner verification")
+          invite_url = inv.url
+          break
+        except (discord.Forbidden, discord.HTTPException):
+          continue
+  if not invite_url:
+    return await ctx.reply(f"⚠️ I don't have **Create Instant Invite** or **Manage Server** permission in **{guild.name}** (`{guild.id}`).")
+  try:
+    await ctx.author.send(f"🔗 Invite link for **{guild.name}** (`{guild.id}`):\n{invite_url}")
+    await ctx.reply(f"✅ Sent the invite link for **{guild.name}** to your DMs.")
+  except (discord.Forbidden, discord.HTTPException):
+    await ctx.reply("⚠️ Couldn't DM you the link (your DMs may be closed). Keeping it out of public chat for safety.")
+
+
+@bot.command(name="leaveserver", help="Owner only: make the bot leave a server by ID.")
+async def leave_server(ctx, server_id: int):
+  if not _is_bot_owner_id(ctx.author.id):
+    return await ctx.reply("⛔ Only the bot owner can use this command.", mention_author=False)
+  guild = bot.get_guild(server_id)
+  if guild is None:
+    return await ctx.reply(f"❌ I am not in server `{server_id}`.")
+  name = guild.name
+  await guild.leave()
+  await ctx.reply(f"✅ Left server **{name}** (`{server_id}`).")
+
+
+@bot.event
+async def on_guild_join(guild: discord.Guild):
+  """Alert the bot owner via DM whenever the bot is added to a new server."""
+  _, owner_id = _get_error_alert_settings()
+  embed = discord.Embed(
+    title="🚨 Bot Added to a New Server!",
+    colour=discord.Colour.from_rgb(243, 156, 18),
+    timestamp=discord.utils.utcnow(),
+  )
+  embed.add_field(name="🌐 Server", value=f"**{guild.name}** (`{guild.id}`)", inline=False)
+  embed.add_field(name="👥 Members", value=f"`{getattr(guild, 'member_count', '?')}`", inline=True)
+  embed.add_field(name="👑 Server Owner", value=f"<@{guild.owner_id}> (`{guild.owner_id}`)", inline=True)
+  embed.add_field(
+    name="🛡️ Actions",
+    value=f"`$serverinvite {guild.id}` (get invite if permitted)\n`$leaveserver {guild.id}` (remove bot)",
+    inline=False,
+  )
+  embed.set_footer(text="Turn off 'Public Bot' in Discord Developer Portal to block random invites")
+  try:
+    owner_user = bot.get_user(owner_id) or await bot.fetch_user(owner_id)
+    if owner_user is not None:
+      await owner_user.send(embed=embed)
+  except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+    pass
+
+
 @bot.tree.error
 async def log_slash_command_error(interaction: discord.Interaction, error: discord.app_commands.AppCommandError):
   command_name = interaction.command.qualified_name if interaction.command else "unknown slash command"
