@@ -44,6 +44,44 @@ except ImportError as pillow_error:
 print("DISCORD CHECK:", discord.__version__, discord.__file__, flush=True)
 
 PREFIX = "$"
+
+# Centralized Nebula Manager Dark-Mode Purple Design Tokens
+# All HTML/CSS transcripts, Pillow images, and Discord embeds read from this mapping.
+def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
+  cleaned = str(hex_color).strip().lstrip("#")
+  return (int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16))
+
+
+NEBULA_THEME = {
+  "bg_obsidian": "#0B0812",
+  "bg_midnight": "#130E20",
+  "surface_card": "#1B142C",
+  "surface_elevated": "#241B3B",
+  "border_violet": "rgba(139, 92, 246, 0.34)",
+  "border_violet_hover": "rgba(168, 85, 247, 0.65)",
+  "glow_violet": "rgba(139, 92, 246, 0.25)",
+  "accent_primary": "#8B5CF6",
+  "accent_vibrant": "#A855F7",
+  "accent_lavender": "#C084FC",
+  "accent_indigo": "#6366F1",
+  "accent_magenta": "#EC4899",
+  "text_primary": "#F8FAFC",
+  "text_secondary": "#94A3B8",
+  "success": "#2ECC71",
+  "warning": "#F39C12",
+  "danger": "#E74C3C",
+  "muted": "#64748B",
+}
+THEME_PANEL_DEFAULT_HEX = NEBULA_THEME["accent_primary"].lstrip("#")
+
+
+def _theme_rgb(key: str = "accent_primary") -> tuple[int, int, int]:
+  return _hex_to_rgb(NEBULA_THEME.get(key, NEBULA_THEME["accent_primary"]))
+
+
+def _theme_colour(key: str = "accent_primary") -> discord.Colour:
+  r, g, b = _theme_rgb(key)
+  return discord.Colour.from_rgb(r, g, b)
 # Keep using an existing database in the launch directory when present; otherwise
 # keep the database beside this script so restarts from another working directory
 # do not silently create a fresh, empty ticket database.
@@ -289,7 +327,7 @@ db.commit()
 db.execute("""CREATE TABLE IF NOT EXISTS ticket_settings (
   guild_id INTEGER PRIMARY KEY, category_id INTEGER, ping_role_id INTEGER,
   view_role_id INTEGER, claim_role_id INTEGER, welcome_text TEXT,
-  panel_colour TEXT DEFAULT '5865F2'
+  panel_colour TEXT DEFAULT '8B5CF6'
 )""")
 db.execute("""CREATE TABLE IF NOT EXISTS ticket_kind_categories (
   guild_id INTEGER NOT NULL, ticket_kind TEXT NOT NULL, category_id INTEGER NOT NULL,
@@ -936,7 +974,7 @@ async def ban(ctx, member: discord.Member, *, reason="No reason provided"):
   await hierarchy_check(ctx, member, stupid_response=True)
   await member.ban(reason=f"{ctx.author}: {reason}", delete_message_days=0)
   await ctx.reply(f"🔨 Banned {member.mention}. Reason: {reason}")
-  await send_action_log(ctx.guild,"moderation_channel_id","🔨 Member Banned",ctx.author,member,f"**Reason:** {reason}",discord.Colour.from_rgb(231, 76, 60))
+  await send_action_log(ctx.guild,"moderation_channel_id","🔨 Member Banned",ctx.author,member,f"**Reason:** {reason}",_theme_colour("danger"))
 
 
 @discord.app_commands.describe(member='The server member this command applies to.')
@@ -946,7 +984,7 @@ async def kick(ctx, member: discord.Member, *, reason="No reason provided"):
   await hierarchy_check(ctx, member)
   await member.kick(reason=f"{ctx.author}: {reason}")
   await ctx.reply(f"👢 Kicked {member.mention}. Reason: {reason}")
-  await send_action_log(ctx.guild,"moderation_channel_id","👢 Member Kicked",ctx.author,member,f"**Reason:** {reason}",discord.Colour.from_rgb(243, 156, 18))
+  await send_action_log(ctx.guild,"moderation_channel_id","👢 Member Kicked",ctx.author,member,f"**Reason:** {reason}",_theme_colour("warning"))
 
 
 @discord.app_commands.describe(member='The server member this command applies to.')
@@ -1037,7 +1075,7 @@ async def _apply_member_mute(
     ctx.author,
     member,
     log_details,
-    discord.Colour.from_rgb(243, 156, 18),
+    _theme_colour("warning"),
   )
   return until
 
@@ -1061,7 +1099,7 @@ async def unmute_member(ctx, member: discord.Member):
   await hierarchy_check(ctx, member)
   await member.timeout(None, reason=f"Unmuted by {ctx.author}")
   await ctx.reply(f"🔊 Removed timeout from {member.mention}.")
-  await send_action_log(ctx.guild,"moderation_channel_id","🔊 Member Unmuted",ctx.author,member,"**Action:** Active timeout removed\n**Reason:** No reason provided",discord.Colour.from_rgb(46, 204, 113))
+  await send_action_log(ctx.guild,"moderation_channel_id","🔊 Member Unmuted",ctx.author,member,"**Action:** Active timeout removed\n**Reason:** No reason provided",_theme_colour("success"))
 
 
 
@@ -1576,7 +1614,7 @@ async def send_role_command_list(ctx, role, command_names, title="Commands avail
     embed = discord.Embed(
       title=f"🔐 {title}",
       description=f"**Role:** {role.mention}\n\n" + "\n".join(page_lines),
-      colour=discord.Colour.from_rgb(145, 55, 255)
+      colour=_theme_colour("accent_primary")
     )
     embed.set_footer(text=f"{len(command_names)} commands • Page {index}/{len(pages)}")
     embeds.append(embed)
@@ -1604,7 +1642,7 @@ async def roleaccess(ctx, role: discord.Role):
   for command in sorted(bot.commands, key=lambda c: c.name):
     if not command.hidden and not command.parent and await can_role_use_command(ctx.guild, role, command):
       allowed.append(f"{PREFIX}{command.name}")
-  embed = discord.Embed(title=f"🔐 Role Access • {role.name}", colour=discord.Colour.from_rgb(145, 55, 255))
+  embed = discord.Embed(title=f"🔐 Role Access • {role.name}", colour=_theme_colour("accent_primary"))
   embed.add_field(name="Role", value=role.mention, inline=False)
   embed.add_field(name="Discord permissions", value=", ".join(enabled)[:1024] if enabled else "None", inline=False)
   embed.add_field(name=f"Allowed bot commands ({len(allowed)})", value="\n".join(f"• **`{str(name).strip().lstrip('$=!')}`**" for name in allowed)[:1024] or "None", inline=False)
@@ -2224,7 +2262,7 @@ async def banner(ctx, member: Optional[discord.Member] = None):
   asset = getattr(user,"banner",None)
   if not asset:
     return await ctx.reply("This member doesn't have a profile banner available.")
-  embed = discord.Embed(title=f"{member}'s banner",colour=discord.Colour.from_rgb(145, 55, 255))
+  embed = discord.Embed(title=f"{member}'s banner",colour=_theme_colour("accent_primary"))
   embed.set_image(url=asset.url)
   await ctx.reply(embed=embed)
 
@@ -2396,7 +2434,7 @@ def format_ltc(satoshis: int) -> str:
 def build_ltc_wallet_embed(address: str, balance: dict, market: tuple[float, float, float], label: str, show_transactions: bool = True) -> discord.Embed:
   usd, inr, change = market
   ltc_amount = balance["final"] / LTC_SATOSHIS
-  embed = discord.Embed(title=f"🌌 NEBULA • LITECOIN WALLET", colour=discord.Colour.from_rgb(145, 55, 255))
+  embed = discord.Embed(title=f"🌌 NEBULA • LITECOIN WALLET", colour=_theme_colour("accent_primary"))
   embed.description = f"**{label}'s wallet overview**\n`{address}`"
   embed.add_field(name="WALLET VALUE", value=f"**${ltc_amount * usd:,.2f} USD**\n{format_ltc(balance['final'])}", inline=True)
   embed.add_field(name="LTC MARKET PRICE", value=f"**${usd:,.2f}**\n₹{inr:,.2f}", inline=True)
@@ -2563,7 +2601,7 @@ async def ltc_price(ctx):
     usd, inr = await asyncio.to_thread(fetch_price)
   except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError, ValueError):
     return await ctx.reply("⚠️ Couldn't fetch the Litecoin price right now. Please try again later.")
-  embed = discord.Embed(title="Ł Litecoin • Live Market Price", colour=discord.Colour.from_rgb(145, 55, 255))
+  embed = discord.Embed(title="Ł Litecoin • Live Market Price", colour=_theme_colour("accent_primary"))
   embed.add_field(name="USD", value=f"**${usd:,.2f}**", inline=True)
   embed.add_field(name="INR", value=f"**₹{inr:,.2f}**", inline=True)
   embed.set_footer(text="Market quote from CoinGecko • may be delayed • not a guaranteed exchange rate")
@@ -2641,7 +2679,7 @@ async def convert_currency(ctx, *, expression: str):
   except (KeyError, ZeroDivisionError, TypeError, ValueError):
     return await ctx.reply("⚠️ Rate data for one of those currencies is currently unavailable.")
   fmt = f"{result:,.2f}" if dst in _CONVERT_FIAT else f"{result:,.6f}"
-  embed = discord.Embed(title="💱 Live Currency Conversion", colour=discord.Colour.from_rgb(145, 55, 255))
+  embed = discord.Embed(title="💱 Live Currency Conversion", colour=_theme_colour("accent_primary"))
   embed.add_field(name="From", value=f"**{amount:,.6f} {src.upper()}**" if src not in _CONVERT_FIAT else f"**{amount:,.2f} {src.upper()}**", inline=True)
   embed.add_field(name="To", value=f"**{fmt} {dst.upper()}**", inline=True)
   embed.set_footer(text="Market quote from CoinGecko • may be delayed • not a guaranteed exchange rate")
@@ -2664,7 +2702,7 @@ async def botinfo(ctx):
   uptime_str = f"{days}d {hours}h {minutes}m {secs}s" if days else f"{hours}h {minutes}m {secs}s"
   embed = discord.Embed(
     title="🌌 Nebula Manager",
-    colour=discord.Colour.from_rgb(145, 55, 255),
+    colour=_theme_colour("accent_primary"),
     timestamp=discord.utils.utcnow(),
   )
   bot_user = getattr(bot, "user", None)
@@ -2691,7 +2729,7 @@ class UserInfoView(discord.ui.View):
   async def show_avatar(self, interaction: discord.Interaction, button: discord.ui.Button):
     embed = discord.Embed(
       title=f"🖼️ Avatar • {self.target}",
-      colour=self.target.top_role.colour if self.target.top_role.colour.value else discord.Colour.from_rgb(145, 55, 255),
+      colour=self.target.top_role.colour if self.target.top_role.colour.value else _theme_colour("accent_primary"),
     )
     embed.set_image(url=self.target.display_avatar.url)
     await interaction.response.send_message(embed=embed, ephemeral=True)
@@ -2705,7 +2743,7 @@ class UserInfoView(discord.ui.View):
     embed = discord.Embed(
       title=f"🎭 Roles • {self.target} ({len(roles)})",
       description=desc,
-      colour=self.target.top_role.colour if self.target.top_role.colour.value else discord.Colour.from_rgb(145, 55, 255),
+      colour=self.target.top_role.colour if self.target.top_role.colour.value else _theme_colour("accent_primary"),
     )
     await interaction.response.send_message(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
@@ -2730,7 +2768,7 @@ async def serverinfo(ctx):
   voice_cnt = len(getattr(g, "voice_channels", []) or [])
   embed = discord.Embed(
     title=f"🌌 {g.name}",
-    colour=discord.Colour.from_rgb(145, 55, 255),
+    colour=_theme_colour("accent_primary"),
     timestamp=discord.utils.utcnow(),
   )
   if getattr(g, "icon", None):
@@ -2777,7 +2815,7 @@ async def avatar(ctx, member: Optional[discord.Member] = None):
 @discord.app_commands.describe(role='The role to add, remove, or configure.')
 @bot.hybrid_command(description='Show information about a server role.')
 async def roleinfo(ctx, role: discord.Role):
-  colour = role.color if getattr(role.color, "value", 0) else discord.Colour.from_rgb(145, 55, 255)
+  colour = role.color if getattr(role.color, "value", 0) else _theme_colour("accent_primary")
   embed = discord.Embed(title=f"🎭 Role Info • {role.name}", colour=colour, timestamp=discord.utils.utcnow())
   embed.add_field(name="🆔 Role ID", value=f"`{role.id}`", inline=True)
   embed.add_field(name="👥 Members", value=f"`{len(role.members)}`", inline=True)
@@ -2800,7 +2838,7 @@ async def channelinfo(ctx):
   ch = ctx.channel
   embed = discord.Embed(
     title=f"💬 Channel Info • #{ch.name}",
-    colour=discord.Colour.from_rgb(145, 55, 255),
+    colour=_theme_colour("accent_primary"),
     timestamp=discord.utils.utcnow(),
   )
   embed.add_field(name="🆔 Channel ID", value=f"`{ch.id}`", inline=True)
@@ -2828,7 +2866,7 @@ async def uptime(ctx):
   started_ts = int(START_TIME)
   embed = discord.Embed(
     title="⏱️ Bot Uptime",
-    colour=discord.Colour.from_rgb(145, 55, 255),
+    colour=_theme_colour("accent_primary"),
     timestamp=discord.utils.utcnow(),
   )
   embed.add_field(name="🟢 Online For", value=f"**`{uptime_str}`**", inline=True)
@@ -2997,7 +3035,7 @@ def _extract_suggestion_text_and_image(ctx, suggestion: str) -> tuple[str, Optio
 
 
 async def _post_suggestion_embed(ctx, *, title: str, description: str, image_url: Optional[str] = None) -> None:
-  embed = discord.Embed(title=title[:250], description=description[:3500], colour=discord.Colour.from_rgb(145, 55, 255))
+  embed = discord.Embed(title=title[:250], description=description[:3500], colour=_theme_colour("accent_primary"))
   embed.add_field(name="Suggested by", value=ctx.author.mention, inline=True)
   embed.add_field(name="Channel", value=ctx.channel.mention, inline=True)
   embed.timestamp = datetime.now(timezone.utc)
@@ -3168,7 +3206,7 @@ class NumberedPollView(discord.ui.View):
     embed = discord.Embed(
       title=f"📊 {self.question[:250]}",
       description="\n".join(lines) or "No options on this page.",
-      colour=discord.Colour.dark_grey() if closed else discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("muted") if closed else _theme_colour("accent_primary"),
       timestamp=discord.utils.utcnow()
     )
     embed.add_field(name="Total votes", value=str(total), inline=True)
@@ -3441,7 +3479,7 @@ async def notify_order_customer(guild, customer_id, order_id, title, description
   embed = discord.Embed(
     title=title,
     description=description,
-    colour=colour or discord.Colour.from_rgb(145, 55, 255),
+    colour=colour or _theme_colour("accent_primary"),
     timestamp=discord.utils.utcnow()
   )
   embed.set_footer(text=f"Nebula Shop • Order #{order_id} • Customer update")
@@ -3455,10 +3493,10 @@ async def notify_order_customer(guild, customer_id, order_id, title, description
 def make_shop_order_embed(customer_id, item, budget, order_id, claimed_by=None, status="Pending"):
   """Build the consistent six-field order card without changing order data."""
   colours = {
-    "Pending": discord.Colour.from_rgb(145, 55, 255),
-    "Claimed": discord.Colour.from_rgb(243, 156, 18),
-    "Completed": discord.Colour.from_rgb(46, 204, 113),
-    "Cancelled": discord.Colour.from_rgb(231, 76, 60),
+    "Pending": _theme_colour("accent_primary"),
+    "Claimed": _theme_colour("warning"),
+    "Completed": _theme_colour("success"),
+    "Cancelled": _theme_colour("danger"),
   }
   claimed_mention_or_unclaimed = f"<@{claimed_by}>" if claimed_by else "Unclaimed"
   status_labels = {
@@ -3470,7 +3508,7 @@ def make_shop_order_embed(customer_id, item, budget, order_id, claimed_by=None, 
   embed = discord.Embed(
     title="🛒 Order Request",
     description="A new order has been received.",
-    colour=colours.get(status, discord.Colour.from_rgb(145, 55, 255)),
+    colour=colours.get(status, _theme_colour("accent_primary")),
     timestamp=discord.utils.utcnow(),
   )
   embed.add_field(name="👤 Customer", value=f"<@{customer_id}>", inline=True)
@@ -3577,7 +3615,7 @@ class OrderStaffActionView(discord.ui.View):
       try:
         e = discord.Embed(title=f"🙋 Your order #{order_id} has been claimed!",
           description="A staff member has taken responsibility for your order and will assist you.",
-          colour=discord.Colour.from_rgb(145, 55, 255), timestamp=discord.utils.utcnow())
+          colour=_theme_colour("accent_primary"), timestamp=discord.utils.utcnow())
         e.add_field(name="Requested item / service", value=item[:900], inline=False)
         e.add_field(name="Budget", value=budget[:100], inline=True)
         e.add_field(name="Your staff member", value=interaction.user.mention, inline=True)
@@ -3752,7 +3790,7 @@ class OrderTransferSelectView(discord.ui.View):
     try:
       await member.send(embed=discord.Embed(title=f"🔄 Order transfer request #{self.order_id}",
         description=f"{interaction.user.mention} wants to transfer order **#{self.order_id}** to you.\n\nAccepting will make you the new owner. Until you accept, the current staff member keeps the order.",
-        colour=discord.Colour.from_rgb(145, 55, 255)), view=OrderTransferDecisionView(self.order_id, self.owner_id, target_id))
+        colour=_theme_colour("accent_primary")), view=OrderTransferDecisionView(self.order_id, self.owner_id, target_id))
     except (discord.Forbidden, discord.HTTPException):
       db.execute("UPDATE shop_orders SET pending_transfer_to=NULL WHERE id=? AND pending_transfer_to=?", (self.order_id, target_id))
       db.commit()
@@ -3883,7 +3921,7 @@ class OrderDetailsModal(discord.ui.Modal, title="Place Your Order"):
     embed = discord.Embed(
       title="🛒 Order Request",
       description="A new order has been received.",
-      colour=discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("accent_primary"),
       timestamp=discord.utils.utcnow()
     )
     embed.add_field(name="👤 Customer", value=interaction.user.mention, inline=True)
@@ -4024,7 +4062,7 @@ async def _post_restock_announcement(
   embed = discord.Embed(
     title="📦 RESTOCK AVAILABLE",
     description=desc,
-    colour=discord.Colour.from_rgb(46, 204, 113),
+    colour=_theme_colour("success"),
     timestamp=discord.utils.utcnow()
   )
   embed.add_field(name="Duration / Plan", value=duration, inline=True)
@@ -4135,7 +4173,7 @@ async def order(ctx):
       "The form will ask: **What would you like to order?** and **What is your budget?**\n"
       "This panel is private to you and expires after **10 minutes** if you don't submit an order."
     ),
-    colour=discord.Colour.from_rgb(145, 55, 255)
+    colour=_theme_colour("accent_primary")
   )
   embed.set_footer(text="Nebula Manager • Private Order Panel")
 
@@ -4181,7 +4219,7 @@ class NebulaPublicOrderPanel(discord.ui.View):
              for oid,item,budget,status,created in rows]
     await interaction.response.send_message(embed=discord.Embed(
       title="📋 Your Nebula Shop Orders", description="\n".join(lines)[:4000],
-      colour=discord.Colour.from_rgb(145, 55, 255)), ephemeral=True)
+      colour=_theme_colour("accent_primary")), ephemeral=True)
 
   @discord.ui.button(label="Get Support", style=discord.ButtonStyle.secondary, emoji="🎧", custom_id="nebula_public_order_support")
   async def support(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4204,7 +4242,7 @@ async def order_panel_command(ctx):
       "📋 **My Orders** — View your order history.\n"
       "🎧 **Get Support** — Open the separate Support Ticket panel.\n\n"
       "**NEBULA SHOP • Safe & Trusted Trading**"
-    ), colour=discord.Colour.from_rgb(145, 55, 255)
+    ), colour=_theme_colour("accent_primary")
   )
   await ctx.send(embed=embed, view=NebulaPublicOrderPanel())
   try:
@@ -4226,7 +4264,7 @@ async def ticket_config_command(ctx):
   def role(rid):
     obj=ctx.guild.get_role(rid) if rid else None
     return obj.mention if obj else "Not configured"
-  embed=discord.Embed(title="🎫 Nebula Shop • Ticket Configuration",colour=discord.Colour.from_rgb(145, 55, 255))
+  embed=discord.Embed(title="🎫 Nebula Shop • Ticket Configuration",colour=_theme_colour("accent_primary"))
   embed.add_field(name="Category",value=ch(category_id),inline=False)
   embed.add_field(name="Transcript channel",value=ch(log_id),inline=False)
   embed.add_field(name="Ping role",value=role(ping_id),inline=True)
@@ -4243,7 +4281,7 @@ async def bot_config_command(ctx):
   await ensure_mod(ctx,"manage_guild")
   settings=db.execute("SELECT prefix,brand_name,footer_text,modlog_channel_id,welcome_channel_id FROM guild_settings WHERE guild_id=?",(ctx.guild.id,)).fetchone()
   prefix_value,brand,footer,modlog,welcome = settings if settings else (PREFIX,None,None,None,None)
-  embed=discord.Embed(title="⚙️ Nebula Manager Configuration",colour=discord.Colour.from_rgb(145, 55, 255))
+  embed=discord.Embed(title="⚙️ Nebula Manager Configuration",colour=_theme_colour("accent_primary"))
   embed.add_field(name="Prefix",value=f"`{prefix_value or PREFIX}`",inline=True)
   embed.add_field(name="Brand",value=brand or "Nebula Shop",inline=True)
   embed.add_field(name="Footer",value=footer or "Default",inline=True)
@@ -4257,7 +4295,7 @@ async def bot_config_command(ctx):
 async def bot_status_command(ctx):
   db.execute("SELECT 1").fetchone()
   latency=round(bot.latency*1000)
-  embed=discord.Embed(title="🟣 Nebula Manager Status",colour=discord.Colour.from_rgb(46, 204, 113))
+  embed=discord.Embed(title="🟣 Nebula Manager Status",colour=_theme_colour("success"))
   embed.add_field(name="Gateway",value="Connected" if bot.is_ready() else "Not ready",inline=True)
   embed.add_field(name="Latency",value=f"{latency} ms",inline=True)
   embed.add_field(name="Database",value="SQLite responding",inline=True)
@@ -4349,7 +4387,7 @@ async def order_feedback_view(ctx, order_id: int):
   if not row:
     return await ctx.reply("No feedback recorded for that order.")
   score,comment,customer,staff,created=row
-  embed=discord.Embed(title=f"⭐ Feedback for Order #{order_id}",description=f"Rating: **{score}/5**\nComment: {comment or 'No comment'}",colour=discord.Colour.from_rgb(145, 55, 255))
+  embed=discord.Embed(title=f"⭐ Feedback for Order #{order_id}",description=f"Rating: **{score}/5**\nComment: {comment or 'No comment'}",colour=_theme_colour("accent_primary"))
   embed.add_field(name="Customer",value=f"<@{customer}>",inline=True)
   embed.add_field(name="Assigned staff",value=f"<@{staff}>" if staff else "Not recorded",inline=True)
   embed.timestamp=datetime.fromtimestamp(created,timezone.utc)
@@ -4397,7 +4435,7 @@ class OrderListPagerView(discord.ui.View):
     embed = discord.Embed(
       title=f"🛒 Recent Shop Orders ({self.status_filter})",
       description=desc,
-      colour=discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("accent_primary"),
     )
     embed.set_footer(text=f"Page {self.page}/{total_pages} • {len(filtered)} matching order(s)")
     return embed
@@ -4510,7 +4548,7 @@ async def order_status(ctx, order_id: int, *, status: str):
   if channel and message_id:
     try:
       message=await channel.fetch_message(message_id)
-      embed=message.embeds[0] if message.embeds else discord.Embed(title=f"🛒 Shop Order #{order_id}",colour=discord.Colour.from_rgb(145, 55, 255))
+      embed=message.embeds[0] if message.embeds else discord.Embed(title=f"🛒 Shop Order #{order_id}",colour=_theme_colour("accent_primary"))
       embed.set_footer(text=f"Nebula Shop • Order #{order_id} • {status}")
       await message.edit(embed=embed)
     except (discord.NotFound,discord.Forbidden,discord.HTTPException):
@@ -4535,7 +4573,7 @@ async def order_stats(ctx):
     (ctx.guild.id,)
   ).fetchall()
   recent_text = "\n".join(f"**#{oid}** • {status} — {item[:65]}" for oid, item, status in recent) or "No orders yet."
-  embed = discord.Embed(title="📊 Nebula Shop • Order Statistics", colour=discord.Colour.from_rgb(145, 55, 255))
+  embed = discord.Embed(title="📊 Nebula Shop • Order Statistics", colour=_theme_colour("accent_primary"))
   embed.add_field(name="Total orders", value=f"**{total}**", inline=True)
   embed.add_field(name="Pending / processing", value=f"**{pending}**", inline=True)
   embed.add_field(name="Completed", value=f"**{completed}**", inline=True)
@@ -4584,7 +4622,7 @@ class MyOrdersPagerView(discord.ui.View):
     embed = discord.Embed(
       title=f"🛍️ Your Shop Orders ({self.status_filter})",
       description=desc,
-      colour=discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("accent_primary"),
     )
     embed.set_footer(text=f"Page {self.page}/{total_pages} • {len(filtered)} order(s)")
     return embed
@@ -4725,7 +4763,7 @@ async def shop_blacklist_check(ctx, member: discord.Member):
   await ctx.reply(embed=discord.Embed(
     title="⛔ Shop Blacklist Record",
     description=f"**Member:** {member.mention}\n**Reason:** {reason}\n**Added by:** <@{added_by}>\n**Added:** <t:{int(created)}:F>",
-    colour=discord.Colour.from_rgb(231, 76, 60)
+    colour=_theme_colour("danger")
   ))
 
 
@@ -4778,7 +4816,7 @@ async def payment_history(ctx, order_id: int):
        f"Ref: {reference} • By <@{staff}> • <t:{int(created)}:R>"
        for pid,amount,currency,method,reference,staff,created in rows]
   await ctx.reply(embed=discord.Embed(title=f"💳 Payments • Order #{order_id}",
-                    description="\n\n".join(lines)[:4000], colour=discord.Colour.from_rgb(46, 204, 113)))
+                    description="\n\n".join(lines)[:4000], colour=_theme_colour("success")))
 
 
 @bot.command(name="paymentremove", help="Remove an incorrect payment record.")
@@ -4881,7 +4919,7 @@ class HelpCommandSearchModal(discord.ui.Modal, title="Search All Commands"):
         f"Found **{len(matches)}** command(s) for **{self.query.value.strip()}**. "
         "Choose a result to view its description, usage and examples."
       ),
-      colour=discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("accent_primary"),
     )
     embed.set_footer(text=f"Showing results 1–{min(25, len(matches))} of {len(matches)}")
     await interaction.response.send_message(embed=embed, view=results_view, ephemeral=True)
@@ -4951,7 +4989,7 @@ class HelpCommandSelectView(discord.ui.View):
     embed = discord.Embed(
       title="🔎 Nebula Manager • Select a Command",
       description="Choose a command from the dropdown to view its description, usage and examples.",
-      colour=discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("accent_primary"),
     )
     embed.set_footer(text=f"Commands {self.page_index * 25 + 1}–{min((self.page_index + 1) * 25, len(self.entries))} of {len(self.entries)} • Menu page {self.page_index + 1}/{self.total_pages}")
     await interaction.response.edit_message(embed=embed, view=self)
@@ -4962,7 +5000,7 @@ class HelpCommandSelectView(discord.ui.View):
     embed = discord.Embed(
       title="🔎 Nebula Manager • Select a Command",
       description="Choose a command from the dropdown to view its description, usage and examples.",
-      colour=discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("accent_primary"),
     )
     embed.set_footer(text=f"Commands {self.page_index * 25 + 1}–{min((self.page_index + 1) * 25, len(self.entries))} of {len(self.entries)} • Menu page {self.page_index + 1}/{self.total_pages}")
     await interaction.response.edit_message(embed=embed, view=self)
@@ -4980,7 +5018,7 @@ class HelpCommandSelectView(discord.ui.View):
     embed = discord.Embed(
       title=f"📘 Command Help • {self.prefix}{name}",
       description=description[:4000],
-      colour=discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("accent_primary"),
     )
     modes = []
     if item.get("prefix"):
@@ -5103,7 +5141,7 @@ class HelpPager(discord.ui.View):
         "🎮 **Games & Community** — Fun games & community tools\n"
         "🛠️ **Utility & Info** — Helpful & information commands"
       ),
-      colour=discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("accent_primary"),
     )
     # Show the mascot as the embed thumbnail and the wide command-center banner below.
     embed.set_thumbnail(url="attachment://nebula_manager_mascot.webp")
@@ -5141,7 +5179,7 @@ class HelpPager(discord.ui.View):
     embed = discord.Embed(
       title=f"{label} • Command Directory",
       description=(subtitles.get(label, "Commands in this category.") + "\n\n" + "\n".join(lines))[:4000],
-      colour=discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("accent_primary"),
     )
     embed.set_footer(text=f"Page {self.page_index + 1} / {total_pages} • {len(items)} commands")
     return embed
@@ -5205,7 +5243,7 @@ class HelpPager(discord.ui.View):
     try:
       pages = [self.entries[i:i + 10] for i in range(0, len(self.entries), 10)] or [[]]
       for page_no, page in enumerate(pages, 1):
-        embed = discord.Embed(title="🌌 Nebula Manager • Full Command List", colour=discord.Colour.from_rgb(145, 55, 255))
+        embed = discord.Embed(title="🌌 Nebula Manager • Full Command List", colour=_theme_colour("accent_primary"))
         for item in page:
           name = str(item.get("name", "")).strip().lstrip("$=! ")
           modes = []
@@ -5339,7 +5377,7 @@ async def help(ctx, *, category: Optional[str] = None):
         usage = f"{ctx.clean_prefix}{exact_command.qualified_name} {exact_command.signature}".strip()
         detail_embed = discord.Embed(
           title=f"📘 Command Help • {ctx.clean_prefix}{exact_command.qualified_name}",
-          description=detail[:4000], colour=discord.Colour.from_rgb(145, 55, 255)
+          description=detail[:4000], colour=_theme_colour("accent_primary")
         )
         detail_embed.add_field(name="Usage", value=f"`{usage[:1000]}`", inline=False)
         if exact_command.qualified_name == "welcome":
@@ -5475,7 +5513,7 @@ async def help(ctx, *, category: Optional[str] = None):
           finder_embed = discord.Embed(
             title="🔎 Natural-Language Command Finder",
             description=ai_guide[:3900],
-            colour=discord.Colour.from_rgb(145, 55, 255),
+            colour=_theme_colour("accent_primary"),
           )
           finder_embed.set_footer(text=f"Query: {category[:80]} • Run {ctx.clean_prefix}help <command> for full details")
           return await ctx.reply(embed=finder_embed, mention_author=False)
@@ -5490,7 +5528,7 @@ async def help(ctx, *, category: Optional[str] = None):
         fallback_embed = discord.Embed(
           title="🔎 Closest Matching Commands",
           description="\n".join(lines)[:3900],
-          colour=discord.Colour.from_rgb(145, 55, 255),
+          colour=_theme_colour("accent_primary"),
         )
         fallback_embed.set_footer(text=f"Query: {category[:80]} • Run {ctx.clean_prefix}help <command> for details")
         return await ctx.reply(embed=fallback_embed, mention_author=False)
@@ -5505,7 +5543,7 @@ async def help(ctx, *, category: Optional[str] = None):
     chunks = [lines[i:i+12] for i in range(0, len(lines), 12)]
     embeds = []
     for i, chunk in enumerate(chunks, 1):
-      e = discord.Embed(title=heading, description="\n".join(chunk)[:4000], colour=discord.Colour.from_rgb(145, 55, 255))
+      e = discord.Embed(title=heading, description="\n".join(chunk)[:4000], colour=_theme_colour("accent_primary"))
       e.set_footer(text=f"{len(found)} matching commands • Page {i}/{len(chunks)}")
       embeds.append(e)
     view = None
@@ -5610,7 +5648,7 @@ async def order_info(ctx, order_id: int):
     return await ctx.reply(f"Order **#{order_id}** was not found.")
   customer_id,item,budget,status,created=row
   member=ctx.guild.get_member(customer_id)
-  embed=discord.Embed(title=f"🛒 Order #{order_id}",description=str(item or "Not provided")[:4000],colour=discord.Colour.from_rgb(145, 55, 255))
+  embed=discord.Embed(title=f"🛒 Order #{order_id}",description=str(item or "Not provided")[:4000],colour=_theme_colour("accent_primary"))
   embed.add_field(name="Customer",value=member.mention if member else f"`{customer_id}`",inline=True)
   embed.add_field(name="Budget",value=str(budget or "Not provided")[:1000],inline=True)
   embed.add_field(name="Status",value=status,inline=True)
@@ -5628,7 +5666,7 @@ async def update_order_status(ctx, order_id: int, new_status: str, action_label:
   if channel and message_id:
     try:
       message=await channel.fetch_message(message_id)
-      embed=message.embeds[0] if message.embeds else discord.Embed(title=f"🛒 Shop Order #{order_id}",colour=discord.Colour.from_rgb(145, 55, 255))
+      embed=message.embeds[0] if message.embeds else discord.Embed(title=f"🛒 Shop Order #{order_id}",colour=_theme_colour("accent_primary"))
       embed.set_footer(text=f"Nebula Shop • Order #{order_id} • {new_status}")
       await message.edit(embed=embed)
     except (discord.NotFound,discord.Forbidden,discord.HTTPException):
@@ -5720,7 +5758,7 @@ class OrderFollowupView(discord.ui.View):
       return await interaction.response.send_message("This receipt belongs to another customer.", ephemeral=True)
     embed = discord.Embed(
       title=f"🧾 Nebula Shop • Order Receipt #{oid}",
-      colour=discord.Colour.from_rgb(46, 204, 113),
+      colour=_theme_colour("success"),
     )
     embed.add_field(name="Item", value=str(item)[:500], inline=False)
     embed.add_field(name="Budget / Price", value=str(budget)[:120], inline=True)
@@ -5902,7 +5940,7 @@ class OrderFollowupView(discord.ui.View):
     try:
       ticket_colour = discord.Colour(int(ticket_settings(guild_id)[5], 16))
     except (TypeError, ValueError):
-      ticket_colour = discord.Colour.from_rgb(145, 55, 255)
+      ticket_colour = _theme_colour("accent_primary")
     followup_created = int(time.time())
     order_welcome = discord.Embed(
       title="🎫 Order Ticket",
@@ -6003,7 +6041,7 @@ async def notify_order_completed(ctx, order_id: int):
       "Your order has been marked as completed by our shop team. Thank you for ordering with Nebula Shop!\n\n"
       "Would you like a private ticket with the staff member who completed your order? They can help with any final questions or follow-up."
     ),
-    colour=discord.Colour.from_rgb(46, 204, 113), timestamp=discord.utils.utcnow()
+    colour=_theme_colour("success"), timestamp=discord.utils.utcnow()
   )
   embed.add_field(name="Requested item / service", value=item[:900], inline=False)
   embed.add_field(name="Budget", value=budget[:100], inline=True)
@@ -6099,7 +6137,7 @@ async def customer_profile(ctx, member: discord.Member):
 
   embed = discord.Embed(
     title=f"👤 Customer Profile • {member}",
-    colour=discord.Colour.from_rgb(145, 55, 255)
+    colour=_theme_colour("accent_primary")
   )
   embed.set_thumbnail(url=member.display_avatar.url)
   embed.add_field(name="Customer", value=f"{member.mention}\n`{member.id}`", inline=False)
@@ -6126,7 +6164,7 @@ async def order_search(ctx, member: discord.Member):
   if not rows:
     return await ctx.reply(f"No orders found for {member.mention}.")
   lines=[f"**#{oid}** • **{status}** — {item[:90]} • {budget} • <t:{int(created)}:R>" for oid,item,budget,status,created in rows]
-  await ctx.reply(embed=discord.Embed(title=f"🔎 Orders for {member}",description="\n".join(lines)[:4000],colour=discord.Colour.from_rgb(145, 55, 255)))
+  await ctx.reply(embed=discord.Embed(title=f"🔎 Orders for {member}",description="\n".join(lines)[:4000],colour=_theme_colour("accent_primary")))
 
 
 @bot.hybrid_command(description='Send a purple embed containing your message.')
@@ -6135,7 +6173,7 @@ async def embed(ctx, *, message: str):
   await ensure_mod(ctx, "manage_messages")
   if len(message) > 4000:
     raise commands.BadArgument("Embed message must be 4000 characters or less.")
-  card = discord.Embed(description=message, color=discord.Colour.from_rgb(145, 55, 255))
+  card = discord.Embed(description=message, color=_theme_colour("accent_primary"))
   card.set_footer(text="Nebula Manager")
   await _send_say_style_message(ctx, embed=card)
 
@@ -6170,7 +6208,7 @@ async def embedai(ctx, *, prompt: str):
   card = discord.Embed(
     title=title if title != "📢 Announcement" or "TITLE:" in formatted.upper() else None,
     description=body[:4000],
-    color=discord.Colour.from_rgb(145, 55, 255),
+    color=_theme_colour("accent_primary"),
   )
   card.set_footer(text="Nebula Manager")
   await _send_say_style_message(ctx, embed=card)
@@ -6250,7 +6288,7 @@ async def reset_text_channel(channel: discord.TextChannel, actor=None, send_noti
     embed = discord.Embed(
       title="Channel Refreshed",
       description="This channel was just wiped by **Nebula Manager**. Clean slate!",
-      color=discord.Colour.from_rgb(145, 55, 255),
+      color=_theme_colour("accent_primary"),
       timestamp=discord.utils.utcnow()
     )
     await new_channel.send(embed=embed)
@@ -6431,7 +6469,7 @@ async def autoreset_worker():
         rem_embed = discord.Embed(
           title=f"⏰ Reminder #{reminder_id}",
           description=str(message)[:3900],
-          colour=discord.Colour.from_rgb(145, 55, 255),
+          colour=_theme_colour("accent_primary"),
           timestamp=discord.utils.utcnow(),
         )
         rem_embed.set_footer(text="Nebula Manager • Reminder")
@@ -6601,7 +6639,7 @@ async def gstart(ctx, duration: str, winners: int, *, prize: str):
       f"**Giveaway ID:** `{giveaway_id}`\n\n"
       "Press the button below to enter!"
     ),
-    color=discord.Colour.from_rgb(145, 55, 255),
+    color=_theme_colour("accent_primary"),
     timestamp=discord.utils.utcnow()
   )
   embed.set_footer(text="Nebula Manager Giveaways")
@@ -6652,7 +6690,7 @@ async def giveaway_edit(ctx, giveaway_id: int, duration: str, winners: int, *, p
       message = await channel.fetch_message(message_id)
       embed = discord.Embed(title="🎉 Giveaway!",
         description=f"**Prize:** {prize[:200]}\n**Winners:** {winners}\n**Ends:** <t:{int(ends_at)}:F> (<t:{int(ends_at)}:R>)\n**Giveaway ID:** `{giveaway_id}`\n\nPress the button below to enter!",
-        color=discord.Colour.from_rgb(145, 55, 255))
+        color=_theme_colour("accent_primary"))
       embed.set_footer(text="Nebula Manager Giveaways")
       await message.edit(embed=embed,view=GiveawayView(giveaway_id))
     except discord.HTTPException:
@@ -6723,7 +6761,7 @@ class ModListPagerView(discord.ui.View):
     embed = discord.Embed(
       title=self.title,
       description=desc,
-      colour=discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("accent_primary"),
       timestamp=discord.utils.utcnow(),
     )
     embed.set_footer(text=f"Page {self.page}/{total_pages} • {len(self.items)} total")
@@ -6863,7 +6901,7 @@ async def demo(ctx, member: discord.Member, role: discord.Role = None):
   await ctx.reply(f"➖ Removed {role.mention} from {member.mention}.")
   await send_action_log(
     ctx.guild, "role_channel_id", "➖ Member Demoted", ctx.author, member,
-    f"**Role removed:** {role.mention}", discord.Colour.from_rgb(243, 156, 18)
+    f"**Role removed:** {role.mention}", _theme_colour("warning")
   )
 
 
@@ -6876,7 +6914,7 @@ async def promo(ctx, member: discord.Member, role: discord.Role):
     raise commands.BadArgument("That role cannot be assigned by me.")
   await member.add_roles(role, reason=f"Promotional role granted by {ctx.author}")
   await ctx.reply(f"🎉 Gave promotional role {role.mention} to {member.mention}.")
-  await send_action_log(ctx.guild,"role_channel_id","🎉 Member Promoted",ctx.author,member,f"**Role added:** {role.mention}",discord.Colour.from_rgb(46, 204, 113))
+  await send_action_log(ctx.guild,"role_channel_id","🎉 Member Promoted",ctx.author,member,f"**Role added:** {role.mention}",_theme_colour("success"))
 
 
 @bot.command(help="List the bot commands a role is allowed to use.")
@@ -6996,7 +7034,7 @@ async def nuke(ctx, channel: discord.TextChannel = None):
   embed = discord.Embed(
     title="☢️ Channel Nuked",
     description=f"This channel was nuked by {ctx.author.mention}. **Fresh start!**",
-    colour=discord.Colour.from_rgb(145, 55, 255),
+    colour=_theme_colour("accent_primary"),
     timestamp=discord.utils.utcnow()
   )
   embed.add_field(
@@ -7148,7 +7186,7 @@ async def commandalias_list(ctx):
     "SELECT alias,target_command,created_by FROM custom_command_aliases WHERE guild_id=? ORDER BY alias COLLATE NOCASE",
     (ctx.guild.id,)
   ).fetchall()
-  embed = discord.Embed(title="🔗 Custom Command Aliases", colour=discord.Colour.from_rgb(145, 55, 255))
+  embed = discord.Embed(title="🔗 Custom Command Aliases", colour=_theme_colour("accent_primary"))
   if not rows:
     embed.description = "No custom aliases have been created in this server yet."
   else:
@@ -7236,7 +7274,7 @@ async def commandstats(ctx, member: Optional[discord.Member] = None):
   embed = discord.Embed(
     title=title,
     description=description[:4000],
-    colour=discord.Colour.from_rgb(145, 55, 255)
+    colour=_theme_colour("accent_primary")
   )
   embed.set_footer(text="Nebula Manager • Successful command usage")
   await ctx.reply(embed=embed, mention_author=False)
@@ -7284,7 +7322,7 @@ def _build_snipe_embed(channel, history: list[dict], index: int) -> discord.Embe
   embed = discord.Embed(
     title=f"Deleted message {index}",
     description=content[:4000],
-    color=discord.Colour.from_rgb(145, 55, 255),
+    color=_theme_colour("accent_primary"),
     timestamp=item["deleted_at"],
   )
   author = item["author"]
@@ -7381,7 +7419,7 @@ class SnipePagerView(discord.ui.View):
           if self.filter_label
           else "Snipe history for this channel is now empty."
         ),
-        color=discord.Colour.from_rgb(145, 55, 255),
+        color=_theme_colour("accent_primary"),
       )
       return await interaction.response.edit_message(embed=empty_embed, view=self)
     self.index = max(1, min(new_index, len(history)))
@@ -7437,7 +7475,7 @@ class SnipePagerView(discord.ui.View):
     cleared_embed = discord.Embed(
       title="🧹 Channel Snipe History Cleared",
       description=desc,
-      color=discord.Colour.from_rgb(46, 204, 113),
+      color=_theme_colour("success"),
     )
     await interaction.response.edit_message(embed=cleared_embed, view=self)
 
@@ -7483,7 +7521,7 @@ async def send_snipe(ctx, index: int = 1):
       next_step = "Wait for a message to be deleted in this channel, then use `$snipe`."
     error_embed = discord.Embed(
       title="🔎 No Deleted Messages Found" if stored == 0 else "🔎 Snipe Message Not Found",
-      color=discord.Colour.from_rgb(243, 156, 18),
+      color=_theme_colour("warning"),
       description=(
         f"**Requested position:** `{index}`\n"
         f"**Saved messages available:** `{stored}`"
@@ -7567,7 +7605,7 @@ def _build_snipeall_embed(channel, history: list[dict], page: int, per_page: int
   embed = discord.Embed(
     title=title,
     description="\n".join(lines) if lines else "No deleted messages recorded.",
-    color=discord.Colour.from_rgb(145, 55, 255),
+    color=_theme_colour("accent_primary"),
   )
   embed.set_footer(text=f"{channel.name} • Page {page}/{total_pages} • {len(history)} saved • Newest = #1")
   return embed
@@ -7610,7 +7648,7 @@ class SnipeAllPagerView(discord.ui.View):
       for child in self.children:
         child.disabled = True
       return await interaction.response.edit_message(
-        embed=discord.Embed(title="📭 No Deleted Messages Found", color=discord.Colour.from_rgb(145, 55, 255)),
+        embed=discord.Embed(title="📭 No Deleted Messages Found", color=_theme_colour("accent_primary")),
         view=self,
       )
     total_pages = max(1, (len(history) + self.per_page - 1) // self.per_page)
@@ -7668,7 +7706,7 @@ async def snipeuser(ctx, user: discord.User, index: int = 1):
       embed=discord.Embed(
         title="📭 No Deleted Messages Found",
         description=f"No saved deleted messages from {user.mention} in {ctx.channel.mention}.",
-        color=discord.Colour.from_rgb(243, 156, 18),
+        color=_theme_colour("warning"),
       ),
       allowed_mentions=discord.AllowedMentions.none(),
     )
@@ -7695,7 +7733,7 @@ async def snipeall(ctx, user: Optional[discord.User] = None):
       embed=discord.Embed(
         title="📭 No Deleted Messages Found",
         description=(f"No saved deleted messages from {user.mention} in {ctx.channel.mention}." if user else f"No saved deleted messages in {ctx.channel.mention}."),
-        color=discord.Colour.from_rgb(243, 156, 18),
+        color=_theme_colour("warning"),
       ),
       allowed_mentions=discord.AllowedMentions.none(),
     )
@@ -7767,7 +7805,7 @@ async def cs(ctx):
       "**Note**\n"
       "Snipe history is temporary and is also cleared when the bot restarts."
     ),
-    color=discord.Colour.from_rgb(46, 204, 113),
+    color=_theme_colour("success"),
   )
   clear_embed.set_footer(text="Nebula Manager • Snipe Management")
   await ctx.reply(embed=clear_embed)
@@ -7791,7 +7829,7 @@ def _build_editsnipe_embed(guild_id: int, channel_id: int, rows: list, index: in
   embed = discord.Embed(
     title=f"✏️ Edited Message {index} • Previous Content",
     description=before_content or "*Empty message*",
-    colour=discord.Colour.from_rgb(243, 156, 18),
+    colour=_theme_colour("warning"),
   )
   embed.add_field(name="Author", value=f"<@{author_id}>", inline=True)
   embed.add_field(name="Original message", value=f"[Jump to message](https://discord.com/channels/{guild_id}/{channel_id}/{message_id})", inline=True)
@@ -7840,7 +7878,7 @@ class EditSnipePagerView(discord.ui.View):
       empty_embed = discord.Embed(
         title="📭 No Edited Messages Found",
         description="Edit-snipe history for this channel is now empty.",
-        colour=discord.Colour.from_rgb(243, 156, 18),
+        colour=_theme_colour("warning"),
       )
       return await interaction.response.edit_message(embed=empty_embed, view=self)
     self.index = max(1, min(new_index, len(rows)))
@@ -7884,7 +7922,7 @@ class EditSnipePagerView(discord.ui.View):
     cleared_embed = discord.Embed(
       title="🧹 Edit-Snipe History Cleared",
       description=f"Removed `{cur.rowcount}` saved edited message(s) in {self.channel.mention}.",
-      colour=discord.Colour.from_rgb(46, 204, 113),
+      colour=_theme_colour("success"),
     )
     await interaction.response.edit_message(embed=cleared_embed, view=self)
 
@@ -7957,7 +7995,7 @@ class RemindersView(discord.ui.View):
     embed = discord.Embed(
       title="⏰ Your Active Reminders",
       description=desc,
-      colour=discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("accent_primary"),
       timestamp=discord.utils.utcnow(),
     )
     embed.set_footer(text=f"{len(self.rows)} pending reminder(s) • Fires in channel & DM")
@@ -8162,7 +8200,7 @@ class AuditLogPagerView(discord.ui.View):
     embed = discord.Embed(
       title=f"{self.title} ({cat_label})",
       description=desc,
-      colour=discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("accent_primary"),
       timestamp=discord.utils.utcnow(),
     )
     embed.set_footer(text=f"Page {self.page}/{total_pages} • {len(filtered)} event(s) • {self.footer_text}")
@@ -8329,7 +8367,7 @@ async def auditai(ctx, *, question: str = "Summarize the most important recent s
     desc = "\n\n".join(audit_format_row(ctx, row) for row in rows[:6])[:3800]
     title = "🕵️ Recent Audit Snapshot (Offline Fallback)"
 
-  embed = discord.Embed(title=title, description=desc, colour=discord.Colour.from_rgb(145, 55, 255), timestamp=discord.utils.utcnow())
+  embed = discord.Embed(title=title, description=desc, colour=_theme_colour("accent_primary"), timestamp=discord.utils.utcnow())
   embed.set_footer(text=f"Analyzed {len(rows)} recent audit record(s) • {'Full' if full_access else 'Ticket/Order'} scope")
   await ctx.reply(embed=embed, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
 
@@ -8561,7 +8599,7 @@ db.commit()
 def ticket_settings(guild_id):
   row = db.execute("SELECT category_id,ping_role_id,view_role_id,claim_role_id,welcome_text,panel_colour FROM ticket_settings WHERE guild_id=?",
            (guild_id,)).fetchone()
-  return row or (None, None, None, None, "Welcome! Staff will be with you shortly.", "5865F2")
+  return row or (None, None, None, None, "Welcome! Staff will be with you shortly.", THEME_PANEL_DEFAULT_HEX)
 
 def ticket_category_id(guild_id, kind):
   row = db.execute(
@@ -8610,7 +8648,7 @@ async def ticket_stats_command(ctx):
     "SELECT COUNT(*) FROM tickets WHERE guild_id=? AND claimed_by IS NOT NULL",
     (ctx.guild.id,)
   ).fetchone()[0]
-  embed = discord.Embed(title="🎫 Ticket Statistics", colour=discord.Colour.from_rgb(145, 55, 255))
+  embed = discord.Embed(title="🎫 Ticket Statistics", colour=_theme_colour("accent_primary"))
   embed.add_field(name="Open Tickets", value=str(total), inline=True)
   embed.add_field(name="Claimed Tickets", value=str(claimed), inline=True)
   embed.add_field(name="Unclaimed Tickets", value=str(total - claimed), inline=True)
@@ -8723,7 +8761,7 @@ async def create_ticket_channel(interaction: discord.Interaction, kind: str):
   try:
     embed_colour = discord.Colour(int(colour, 16))
   except (TypeError, ValueError):
-    embed_colour = discord.Colour.from_rgb(145, 55, 255)
+    embed_colour = _theme_colour("accent_primary")
   ticket_guidance = {
     "buy": "Please share the product/service you want, your budget, and any preferences. Our sales team will help you with availability and pricing.",
     "sell": "Please provide the item/service you are offering, your asking price, stock, and delivery details. Our team will review your offer.",
@@ -9072,7 +9110,7 @@ async def create_ticket_channel_from_form(interaction, kind, item, budget, notes
   try:
     embed_colour = discord.Colour(int(colour, 16))
   except (TypeError, ValueError):
-    embed_colour = discord.Colour.from_rgb(145, 55, 255)
+    embed_colour = _theme_colour("accent_primary")
 
   created_timestamp = int(time.time())
   embed = discord.Embed(
@@ -9171,7 +9209,7 @@ class TicketAddMemberSelect(discord.ui.UserSelect):
         f"{member.mention} can now view and participate in "
         f"{self.ticket_channel.mention}."
       ),
-      color=discord.Colour.from_rgb(46, 204, 113)
+      color=_theme_colour("success")
     )
     success_embed.add_field(name="Added member", value=member.mention, inline=True)
     success_embed.add_field(name="Added by", value=interaction.user.mention, inline=True)
@@ -9188,7 +9226,7 @@ class TicketAddMemberSelect(discord.ui.UserSelect):
         f"{member.mention} has been added to this ticket by "
         f"{interaction.user.mention}. They can now join the discussion."
       ),
-      color=discord.Colour.from_rgb(145, 55, 255)
+      color=_theme_colour("accent_primary")
     )
     public_embed.set_footer(text="Nebula Shop • Ticket Update")
     try:
@@ -9337,7 +9375,7 @@ class TicketControlView(discord.ui.View):
             f"{interaction.user.mention} has requested help from the staff member "
             f"who completed this order. Please assist them in this ticket."
           ),
-          color=discord.Colour.from_rgb(243, 156, 18)
+          color=_theme_colour("warning")
         )
         notice.add_field(name="Assigned staff", value=staff_mention, inline=True)
         notice.add_field(name="Requested by", value=interaction.user.mention, inline=True)
@@ -9367,7 +9405,7 @@ class TicketControlView(discord.ui.View):
             f"{interaction.user.mention} has requested assistance. "
             "A staff member is requested to review this ticket and reply here."
           ),
-          color=discord.Colour.from_rgb(243, 156, 18)
+          color=_theme_colour("warning")
         )
         notice.add_field(
           name="Ticket type", value=str(kind).replace("_", " ").title(), inline=True
@@ -9393,7 +9431,7 @@ class TicketControlView(discord.ui.View):
           "Your request has been sent successfully. A staff member has been notified "
           "and will assist you in this ticket."
         ),
-        color=discord.Colour.from_rgb(46, 204, 113)
+        color=_theme_colour("success")
       )
       confirmation.set_footer(text="Nebula Shop • Ticket Support")
       await interaction.followup.send(embed=confirmation, ephemeral=True)
@@ -9424,7 +9462,7 @@ class TicketControlView(discord.ui.View):
         "Select the Discord member you want to give access to. "
         "They will be able to view the ticket and send messages."
       ),
-      color=discord.Colour.from_rgb(145, 55, 255)
+      color=_theme_colour("accent_primary")
     )
     prompt_embed.add_field(
       name="What happens next?",
@@ -9473,7 +9511,7 @@ class TicketControlView(discord.ui.View):
       embed = discord.Embed(
         title="📋 Ticket Summary",
         description=summary_text[:3500],
-        colour=discord.Colour.from_rgb(145, 55, 255),
+        colour=_theme_colour("accent_primary"),
       )
       await interaction.followup.send(embed=embed, ephemeral=True)
     except Exception as exc:
@@ -9552,12 +9590,20 @@ async def build_ticket_transcript(channel, ticket_meta=None):
                    f"{duration_seconds // 3600}h {(duration_seconds % 3600) // 60}m "
                    f"{duration_seconds % 60}s" if duration_seconds >= 3600 else
                    f"{duration_seconds // 60}m {duration_seconds % 60}s")
-  summary_rows = [
-    f"<li><strong>{html.escape(str(channel.guild.get_member(uid) or uid))}</strong> "
-    f"— User ID {uid} — {count} message(s)</li>"
-    for uid, count in sorted(counts.items(), key=lambda item: item[1], reverse=True)
-  ]
-  summary_html = "".join(summary_rows) or "<li>No member messages recorded</li>"
+  max_count = max(counts.values()) if counts else 1
+  viz_tokens = ("var(--accent-primary)", "var(--accent-vibrant)", "var(--accent-lavender)", "var(--accent-indigo)", "var(--accent-magenta)")
+  summary_rows = []
+  for idx_u, (uid, count) in enumerate(sorted(counts.items(), key=lambda item: item[1], reverse=True)):
+    pct = max(6, int((count / max_count) * 100))
+    bar_color = viz_tokens[idx_u % len(viz_tokens)]
+    summary_rows.append(
+      "<li class='participant-row'>"
+      f"<div class='participant-head'><strong>{html.escape(str(channel.guild.get_member(uid) or uid))}</strong>"
+      f"<span class='badge'>ID {uid}</span><span class='count-pill'>{count} msg(s)</span></div>"
+      f"<div class='bar-track'><div class='bar-fill' style='width:{pct}%;background:{bar_color}'></div></div>"
+      "</li>"
+    )
+  summary_html = "".join(summary_rows) or "<li class='muted-note'>No member messages recorded</li>"
   rows = []
   for message in messages:
     timestamp = message.created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -9567,7 +9613,7 @@ async def build_ticket_transcript(channel, ticket_meta=None):
     if not content and message.embeds:
       content = "[Embedded content]"
     attachment_html = " ".join(
-      f'<a href="{html.escape(a.url, quote=True)}">{html.escape(a.filename)}</a>'
+      f'<a class="attachment-pill" href="{html.escape(a.url, quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(a.filename)}</a>'
       for a in message.attachments
     )
     embed_text = ""
@@ -9575,27 +9621,98 @@ async def build_ticket_transcript(channel, ticket_meta=None):
       bits = [html.escape(item.title or ""), html.escape(item.description or "")]
       embed_text += "<aside>" + "<br>".join(bit for bit in bits if bit) + "</aside>"
     rows.append(
-      f"<article><header><strong>{html.escape(str(message.author))}</strong> "
-      f"<small>User ID: {message.author.id}</small><time>{timestamp}</time></header>"
-      f"<p>{content.replace(chr(10), '<br>')}</p><div>{attachment_html}</div>{embed_text}</article>"
+      f"<article class='msg-card'><header><strong class='author-name'>{html.escape(str(message.author))}</strong> "
+      f"<span class='badge'>ID: {message.author.id}</span><time>{timestamp}</time></header>"
+      f"<p>{content.replace(chr(10), '<br>')}</p><div class='attachments'>{attachment_html}</div>{embed_text}</article>"
     )
   safe_name = html.escape(channel.name)
-  page = ("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-          "<title>Ticket Transcript</title><style>*{box-sizing:border-box}body{font:14px Arial,sans-serif;background:#11131a;color:#e9e9f1;padding:24px;max-width:1100px;margin:auto}"
-          ".hero,.summary{background:#202330;border:1px solid #34384b;border-radius:14px;padding:20px;margin-bottom:18px}"
-          ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.stat{background:#292d3d;padding:13px;border-radius:10px}"
-          "article{padding:14px;margin:12px 0;background:#202330;border:1px solid #34384b;border-radius:10px;overflow-wrap:anywhere}"
-          "header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-bottom:1px solid #34384b;padding-bottom:9px}"
-          "time{color:#aaa;margin-left:auto}small{color:#9ca3b8}a{color:#a9baff}p{white-space:normal;line-height:1.55}aside{border-left:3px solid #9b59b6;padding:8px;margin-top:8px;color:#c9b4dc}"
-          "</style></head><body><section class='hero'><h1>Ticket transcript</h1><h2>#" + safe_name + "</h2>"
-          f"<p>Ticket ID: {channel.id} · Category: {html.escape(kind)}</p></section>"
-          f"<section class='summary'><h2>Ticket summary</h2><p>Creator: {html.escape(str(creator_id or 'Unknown'))} · User ID: {html.escape(str(creator_id or 'Unknown'))}</p>"
-          f"<p>Claimed by: {html.escape(str(claimed_by or 'Not claimed'))}{status_line_html}</p>"
-          f"<p>Created: {created_at.strftime('%Y-%m-%d %H:%M:%S UTC')} · Exported: {exported_at.strftime('%Y-%m-%d %H:%M:%S UTC')}</p>"
-          f"<div class='grid'><div class='stat'><b>{len(messages)}</b><br>Total messages</div><div class='stat'><b>{len(counts)}</b><br>Participants</div>"
-          f"<div class='stat'><b>{duration_text}</b><br>Ticket duration</div><div class='stat'><b>{attachment_count}</b><br>Attachments</div></div>"
-          f"<h3>Message counts</h3><ul>{summary_html}</ul></section>"
-          + "".join(rows) + "</body></html>")
+  css_vars = (
+    f":root{{--bg-obsidian:{NEBULA_THEME['bg_obsidian']};--bg-midnight:{NEBULA_THEME['bg_midnight']};"
+    f"--surface-card:{NEBULA_THEME['surface_card']};--surface-elevated:{NEBULA_THEME['surface_elevated']};"
+    f"--border-violet:{NEBULA_THEME['border_violet']};--border-violet-hover:{NEBULA_THEME['border_violet_hover']};"
+    f"--glow-violet:{NEBULA_THEME['glow_violet']};--accent-primary:{NEBULA_THEME['accent_primary']};"
+    f"--accent-vibrant:{NEBULA_THEME['accent_vibrant']};--accent-lavender:{NEBULA_THEME['accent_lavender']};"
+    f"--accent-indigo:{NEBULA_THEME['accent_indigo']};--accent-magenta:{NEBULA_THEME['accent_magenta']};"
+    f"--text-primary:{NEBULA_THEME['text_primary']};--text-secondary:{NEBULA_THEME['text_secondary']};"
+    f"--success:{NEBULA_THEME['success']};}}"
+  )
+  page = (
+    "<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+    f"<title>Nebula Transcript • #{safe_name}</title><style>{css_vars}"
+    "*{box-sizing:border-box}"
+    "html{scroll-behavior:smooth;background:var(--bg-obsidian);color:var(--text-primary)}"
+    "body{margin:0;font:14px/1.6 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;"
+    "background:radial-gradient(900px 520px at 85% -10%,rgba(168,85,247,.16),transparent 65%),"
+    "radial-gradient(700px 460px at 10% 100%,rgba(99,102,241,.14),transparent 65%),"
+    "linear-gradient(180deg,var(--bg-obsidian) 0%,var(--bg-midnight) 100%);min-height:100vh;color:var(--text-primary)}"
+    "::-webkit-scrollbar{width:8px}::-webkit-scrollbar-track{background:var(--bg-obsidian)}"
+    "::-webkit-scrollbar-thumb{background:var(--accent-primary);border-radius:99px}"
+    ".topbar{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;"
+    "padding:12px 24px;background:rgba(11,8,18,.82);backdrop-filter:blur(16px);border-bottom:1px solid var(--border-violet)}"
+    ".brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:15px;letter-spacing:.02em;color:var(--text-primary)}"
+    ".brand-pill{padding:3px 10px;border-radius:999px;background:rgba(139,92,246,.2);border:1px solid var(--border-violet);color:var(--accent-lavender);font-size:12px}"
+    ".nav-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}"
+    ".search-input{padding:8px 14px;border-radius:10px;border:1px solid var(--border-violet);background:var(--surface-card);"
+    "color:var(--text-primary);font-size:13px;min-width:210px;outline:none;transition:border-color .18s ease,box-shadow .18s ease}"
+    ".search-input::placeholder{color:var(--text-secondary)}"
+    ".search-input:focus{border-color:var(--accent-vibrant);box-shadow:0 0 0 3px var(--glow-violet)}"
+    ".nav-btn{padding:7px 13px;border-radius:10px;border:1px solid var(--border-violet);background:var(--surface-card);"
+    "color:var(--text-primary);text-decoration:none;font-size:13px;font-weight:600;transition:all .18s ease}"
+    ".nav-btn:hover,.nav-btn:focus-visible{border-color:var(--border-violet-hover);background:var(--surface-elevated);box-shadow:0 0 16px var(--glow-violet);color:var(--accent-lavender);outline:none}"
+    ".nav-btn.primary{background:linear-gradient(135deg,var(--accent-primary),var(--accent-vibrant));border-color:transparent;color:var(--text-primary)}"
+    ".nav-btn.primary:hover{box-shadow:0 0 22px rgba(168,85,247,.5);transform:translateY(-1px)}"
+    ".container{max-width:1080px;margin:0 auto;padding:24px}"
+    ".card{background:rgba(27,20,44,.84);backdrop-filter:blur(14px);border:1px solid var(--border-violet);border-radius:16px;"
+    "padding:22px;margin-bottom:20px;box-shadow:0 8px 30px rgba(0,0,0,.35),0 0 24px rgba(139,92,246,.08);transition:border-color .2s ease,box-shadow .2s ease}"
+    ".card:hover{border-color:var(--border-violet-hover);box-shadow:0 10px 34px rgba(0,0,0,.45),0 0 28px var(--glow-violet)}"
+    "h1{margin:0 0 6px;font-size:22px;color:var(--text-primary)}h2{margin:0 0 12px;font-size:17px;color:var(--accent-lavender)}"
+    "h3{margin:18px 0 10px;font-size:14px;text-transform:uppercase;letter-spacing:.06em;color:var(--accent-lavender)}"
+    ".meta-line{margin:6px 0;color:var(--text-secondary)}.meta-line strong{color:var(--text-primary)}"
+    ".status-badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;"
+    "background:rgba(46,204,113,.15);border:1px solid rgba(46,204,113,.45);color:var(--success);margin-left:8px}"
+    ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:16px 0}"
+    ".stat{background:var(--surface-elevated);border:1px solid var(--border-violet);padding:14px 16px;border-radius:12px;transition:transform .18s ease,border-color .18s ease}"
+    ".stat:hover{transform:translateY(-2px);border-color:var(--border-violet-hover)}"
+    ".stat b{font-size:20px;color:var(--accent-lavender);display:block;margin-bottom:2px}.stat span{font-size:12px;color:var(--text-secondary)}"
+    ".participants{list-style:none;padding:0;margin:0;display:grid;gap:10px}"
+    ".participant-row{background:var(--surface-elevated);border:1px solid var(--border-violet);border-radius:10px;padding:10px 14px}"
+    ".participant-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:6px}"
+    ".count-pill{margin-left:auto;font-size:12px;font-weight:600;color:var(--accent-lavender)}"
+    ".bar-track{height:6px;width:100%;border-radius:999px;background:var(--bg-obsidian);overflow:hidden}"
+    ".bar-fill{height:100%;border-radius:999px}"
+    ".msg-card{padding:16px;margin:12px 0;background:rgba(27,20,44,.78);backdrop-filter:blur(10px);border:1px solid var(--border-violet);"
+    "border-radius:14px;overflow-wrap:anywhere;transition:border-color .18s ease,box-shadow .18s ease,background .18s ease}"
+    ".msg-card:hover{background:var(--surface-card);border-color:var(--border-violet-hover);box-shadow:0 0 20px var(--glow-violet)}"
+    "header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-bottom:1px solid var(--border-violet);padding-bottom:10px;margin-bottom:10px}"
+    ".author-name{color:var(--text-primary);font-weight:700}"
+    ".badge{padding:2px 8px;border-radius:999px;font-size:11px;background:rgba(139,92,246,.16);border:1px solid var(--border-violet);color:var(--accent-lavender)}"
+    "time{color:var(--text-secondary);margin-left:auto;font-size:12px}"
+    "p{margin:0;white-space:normal;color:var(--text-primary)}"
+    ".attachments{margin-top:8px;display:flex;flex-wrap:wrap;gap:8px}"
+    ".attachment-pill{display:inline-block;padding:5px 11px;border-radius:8px;background:var(--surface-elevated);border:1px solid var(--border-violet);"
+    "color:var(--accent-lavender);text-decoration:none;font-size:12px;transition:all .18s ease}"
+    ".attachment-pill:hover,.attachment-pill:focus-visible{border-color:var(--border-violet-hover);box-shadow:0 0 12px var(--glow-violet);color:var(--text-primary);outline:none}"
+    "aside{border-left:3px solid var(--accent-vibrant);background:rgba(36,27,59,.75);border-radius:0 10px 10px 0;padding:10px 12px;margin-top:10px;color:var(--text-primary)}"
+    ".muted-note{color:var(--text-secondary)}"
+    "@media(max-width:640px){.container{padding:14px}.topbar{padding:10px 14px}.search-input{width:100%}time{margin-left:0}}"
+    "@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important}}"
+    "</style></head><body>"
+    "<nav class='topbar'><div class='brand'><span>🌌 Nebula Manager</span><span class='brand-pill'>#" + safe_name + "</span></div>"
+    "<div class='nav-actions'><input id='q' class='search-input' type='search' placeholder='Filter messages…' aria-label='Filter transcript messages'>"
+    "<a class='nav-btn' href='#summary'>Summary</a><a class='nav-btn primary' href='#messages'>Messages</a></div></nav>"
+    "<main class='container'>"
+    "<section class='card'><h1>Ticket Transcript <span class='status-badge'>Archived</span></h1>"
+    f"<p class='meta-line'><strong>Channel:</strong> #{safe_name} &nbsp;•&nbsp; <strong>Ticket ID:</strong> {channel.id} &nbsp;•&nbsp; <strong>Category:</strong> {html.escape(kind)}</p></section>"
+    f"<section id='summary' class='card'><h2>Ticket Summary</h2>"
+    f"<p class='meta-line'><strong>Creator:</strong> {html.escape(str(creator_id or 'Unknown'))} &nbsp;•&nbsp; <strong>Claimed by:</strong> {html.escape(str(claimed_by or 'Not claimed'))}{status_line_html}</p>"
+    f"<p class='meta-line'><strong>Created:</strong> {created_at.strftime('%Y-%m-%d %H:%M:%S UTC')} &nbsp;•&nbsp; <strong>Exported:</strong> {exported_at.strftime('%Y-%m-%d %H:%M:%S UTC')}</p>"
+    f"<div class='grid'><div class='stat'><b>{len(messages)}</b><span>Total messages</span></div><div class='stat'><b>{len(counts)}</b><span>Participants</span></div>"
+    f"<div class='stat'><b>{duration_text}</b><span>Ticket duration</span></div><div class='stat'><b>{attachment_count}</b><span>Attachments</span></div></div>"
+    f"<h3>Participant Breakdown</h3><ul class='participants'>{summary_html}</ul></section>"
+    f"<section id='messages'>{''.join(rows)}</section></main>"
+    "<script>(function(){var i=document.getElementById('q');if(!i)return;i.addEventListener('input',function(){var q=i.value.toLowerCase();document.querySelectorAll('.msg-card').forEach(function(c){c.style.display=!q||c.textContent.toLowerCase().indexOf(q)!==-1?'':'none';});});})();</script>"
+    "</body></html>"
+  )
   # Also create a plain-text copy so staff and ticket creators can read it
   # without opening a browser. Keep the HTML export unchanged.
   text_lines = [
@@ -9698,7 +9815,7 @@ async def start_ticket_closure(channel, actor):
         "The bot will collect the ticket messages and create both HTML and easy-to-read TXT transcripts.\n"
         "Use the button below or `$cancelclose` to stop the process."
       ),
-      colour=discord.Colour.from_rgb(243, 156, 18),
+      colour=_theme_colour("warning"),
       timestamp=discord.utils.utcnow()
     ),
     view=TicketCloseCountdownView(channel.id)
@@ -9711,7 +9828,7 @@ async def start_ticket_closure(channel, actor):
         await status.edit(embed=discord.Embed(
           title="📄 Creating Ticket Transcript",
           description="The closing countdown has finished. I'm collecting messages and delivering both HTML and TXT transcripts to the log channel and ticket creator's DM.",
-          colour=discord.Colour.from_rgb(145, 55, 255), timestamp=discord.utils.utcnow()
+          colour=_theme_colour("accent_primary"), timestamp=discord.utils.utcnow()
         ), view=None)
       except discord.HTTPException:
         pass
@@ -9721,7 +9838,7 @@ async def start_ticket_closure(channel, actor):
         await status.edit(embed=discord.Embed(
           title="✅ Ticket Closing Cancelled",
           description="The ticket is still open. No transcript was created and no messages were deleted.",
-          colour=discord.Colour.from_rgb(46, 204, 113), timestamp=discord.utils.utcnow()
+          colour=_theme_colour("success"), timestamp=discord.utils.utcnow()
         ), view=None)
       except discord.HTTPException:
         pass
@@ -9732,7 +9849,7 @@ async def start_ticket_closure(channel, actor):
         await status.edit(embed=discord.Embed(
           title="❌ Ticket Closing Failed",
           description=f"I couldn't finish closing this ticket. It should remain open. Error: `{type(exc).__name__}`. Please contact an administrator.",
-          colour=discord.Colour.from_rgb(231, 76, 60), timestamp=discord.utils.utcnow()
+          colour=_theme_colour("danger"), timestamp=discord.utils.utcnow()
         ), view=None)
       except discord.HTTPException:
         pass
@@ -9804,7 +9921,7 @@ async def close_ticket_channel(channel, actor):
         title="📁 Ticket Transcript Archived",
         description=(f"**{channel.name}** has been successfully archived.\n"
                      "Both HTML and easy-to-read TXT conversation files are attached."),
-        colour=discord.Colour.from_rgb(145, 55, 255), timestamp=closed_at
+        colour=_theme_colour("accent_primary"), timestamp=closed_at
       )
       log_embed.add_field(name="🎫 Ticket details", value=(
         f"**Ticket ID:** `{channel.id}`\n**Creator:** <@{owner_id}>\n"
@@ -9859,7 +9976,7 @@ async def close_ticket_channel(channel, actor):
         title="📁 Your Ticket Has Been Archived",
         description=(f"Your **{channel.name}** ticket is now closed.\n"
                      "Both HTML and easy-to-read TXT copies of the complete conversation are attached for your records."),
-        colour=discord.Colour.from_rgb(145, 55, 255), timestamp=closed_at
+        colour=_theme_colour("accent_primary"), timestamp=closed_at
       )
       dm_embed.add_field(name="🎫 Ticket details", value=(
         f"**Ticket ID:** `{channel.id}`\n**Category:** {str(kind).replace('_', ' ').title()}\n"
@@ -9891,7 +10008,7 @@ async def close_ticket_channel(channel, actor):
           f"but Discord did not allow the transcript DM to be delivered to <@{owner_id}>. "
           "The ticket will still close because both transcript files are safely stored in this log channel."
         ),
-        colour=discord.Colour.from_rgb(243, 156, 18),
+        colour=_theme_colour("warning"),
         timestamp=discord.utils.utcnow()
       )
       dm_status_embed.set_footer(text=f"Nebula Manager • Transcript delivery notice • {channel.id}")
@@ -10029,7 +10146,7 @@ async def ticket_hold(ctx):
   embed = discord.Embed(
     title="⏸️ Ticket On Hold",
     description="This ticket has been put on hold.",
-    colour=discord.Colour.from_rgb(243, 156, 18)
+    colour=_theme_colour("warning")
   )
   embed.add_field(name="🆔 Ticket", value=f"`#T-{ctx.channel.id}`", inline=True)
   embed.add_field(name="👤 By", value=ctx.author.mention, inline=True)
@@ -10057,7 +10174,7 @@ async def ticket_alert(ctx, *, message: str = "Staff is waiting for your reply. 
   alert_embed = discord.Embed(
     title="🔔 Staff Reminder",
     description=f"Attention required in this ticket.\n> {reminder}",
-    colour=discord.Colour.from_rgb(231, 76, 60)
+    colour=_theme_colour("danger")
   )
   alert_embed.add_field(name="🆔 Ticket", value=f"`#T-{ctx.channel.id}`", inline=True)
   alert_embed.add_field(name="👤 By", value=ctx.author.mention, inline=True)
@@ -10080,7 +10197,7 @@ async def ticket_alert(ctx, *, message: str = "Staff is waiting for your reply. 
     dm_embed = discord.Embed(
       title="🔔 Ticket Reminder",
       description=reminder,
-      colour=discord.Colour.from_rgb(243, 156, 18),
+      colour=_theme_colour("warning"),
       timestamp=sent_at
     )
     # Show a real Discord mention (clickable staff identity), not just a username.
@@ -10121,7 +10238,7 @@ async def ticket_alert_log(ctx):
   embed = discord.Embed(
     title="📨  TICKET REMINDER HISTORY",
     description=f"Customer: <@{int(ticket[0])}>\nShowing the latest {len(rows)} reminder(s).",
-    colour=discord.Colour.from_rgb(145, 55, 255),
+    colour=_theme_colour("accent_primary"),
     timestamp=discord.utils.utcnow()
   )
   if not rows:
@@ -10163,7 +10280,7 @@ async def ticket_alert_stats(ctx):
   embed = discord.Embed(
     title="📊  TICKET ALERT STATISTICS",
     description="A quick overview of customer responses to staff reminders.",
-    colour=discord.Colour.from_rgb(145, 55, 255),
+    colour=_theme_colour("accent_primary"),
     timestamp=discord.utils.utcnow()
   )
   embed.add_field(name="Total reminders", value=f"**{total or 0}**", inline=True)
@@ -10207,7 +10324,7 @@ async def staff_performance(ctx, action: str = None):
   embed = discord.Embed(
     title="🌌 NEBULA — TICKET STAFF PERFORMANCE",
     description="All-time staff activity overview. Detailed reports are available with `$staffstats` and `$staffleaderboard`.",
-    colour=discord.Colour.from_rgb(145, 55, 255), timestamp=discord.utils.utcnow()
+    colour=_theme_colour("accent_primary"), timestamp=discord.utils.utcnow()
   )
   totals = db.execute(
     "SELECT COUNT(DISTINCT staff_id), "
@@ -10239,7 +10356,7 @@ async def staff_stats(ctx, member: discord.Member = None):
   if not is_ticket_performance_staff(member):
     return await ctx.reply("That member is not an authorized ticket staff member.", mention_author=False)
   claimed, completed, replies, avg_first, first_count = ticket_staff_metrics(ctx.guild.id, member.id)
-  embed = discord.Embed(title="📊 STAFF PERFORMANCE PROFILE", description=f"Staff member: {member.mention}", colour=discord.Colour.from_rgb(145, 55, 255), timestamp=discord.utils.utcnow())
+  embed = discord.Embed(title="📊 STAFF PERFORMANCE PROFILE", description=f"Staff member: {member.mention}", colour=_theme_colour("accent_primary"), timestamp=discord.utils.utcnow())
   embed.add_field(name="Tickets claimed", value=f"**{claimed}**", inline=True)
   embed.add_field(name="Tickets closed", value=f"**{completed}**", inline=True)
   embed.add_field(name="Staff replies", value=f"**{replies}**", inline=True)
@@ -10261,7 +10378,7 @@ async def staff_leaderboard(ctx):
     "FROM ticket_staff_performance_events WHERE guild_id=? GROUP BY staff_id "
     "ORDER BY closed DESC, replies DESC LIMIT 15", (ctx.guild.id,)
   ).fetchall()
-  embed = discord.Embed(title="🏆 NEBULA STAFF LEADERBOARD", description="Ranked by tickets closed, then staff replies.", colour=discord.Colour.from_rgb(46, 204, 113), timestamp=discord.utils.utcnow())
+  embed = discord.Embed(title="🏆 NEBULA STAFF LEADERBOARD", description="Ranked by tickets closed, then staff replies.", colour=_theme_colour("success"), timestamp=discord.utils.utcnow())
   if rows:
     embed.description += "\n\n" + "\n".join(
       f"**{i}.** <@{sid}> — **{closed or 0}** closed • {claimed or 0} claimed • {replies or 0} replies"
@@ -10287,7 +10404,7 @@ async def staff_report(ctx, period: str = "weekly"):
     "FROM ticket_staff_performance_events WHERE guild_id=? AND created_at>=? GROUP BY staff_id "
     "ORDER BY 2 DESC, 4 DESC LIMIT 15", (ctx.guild.id, since)
   ).fetchall()
-  embed = discord.Embed(title="📅 STAFF PERFORMANCE REPORT", description=f"Period: **{label}**", colour=discord.Colour.from_rgb(145, 55, 255), timestamp=discord.utils.utcnow())
+  embed = discord.Embed(title="📅 STAFF PERFORMANCE REPORT", description=f"Period: **{label}**", colour=_theme_colour("accent_primary"), timestamp=discord.utils.utcnow())
   if rows:
     embed.add_field(name="Staff breakdown", value="\n".join(
       f"<@{sid}> — **{closed or 0}** closed • {claimed or 0} claimed • {replies or 0} replies"
@@ -10305,7 +10422,7 @@ async def staff_compare(ctx, first: discord.Member, second: discord.Member):
   require_ticket_performance_access(ctx)
   if not is_ticket_performance_staff(first) or not is_ticket_performance_staff(second):
     return await ctx.reply("Both members must be authorized ticket staff.", mention_author=False)
-  embed = discord.Embed(title="⚖️ STAFF PERFORMANCE COMPARISON", colour=discord.Colour.from_rgb(145, 55, 255), timestamp=discord.utils.utcnow())
+  embed = discord.Embed(title="⚖️ STAFF PERFORMANCE COMPARISON", colour=_theme_colour("accent_primary"), timestamp=discord.utils.utcnow())
   for member in (first, second):
     claimed, completed, replies, avg_first, first_count = ticket_staff_metrics(ctx.guild.id, member.id)
     avg_text = f"{int(avg_first // 60)}m {int(avg_first % 60)}s" if avg_first is not None else "No data"
@@ -10324,7 +10441,7 @@ async def staff_history(ctx, member: discord.Member):
     "WHERE guild_id=? AND staff_id=? ORDER BY created_at DESC LIMIT 12",
     (ctx.guild.id, member.id)
   ).fetchall()
-  embed = discord.Embed(title="🧾 STAFF ACTIVITY HISTORY", description=f"Recent activity for {member.mention}", colour=discord.Colour.from_rgb(145, 55, 255), timestamp=discord.utils.utcnow())
+  embed = discord.Embed(title="🧾 STAFF ACTIVITY HISTORY", description=f"Recent activity for {member.mention}", colour=_theme_colour("accent_primary"), timestamp=discord.utils.utcnow())
   if rows:
     labels = {"claim": "🙋 Claimed ticket", "reply": "💬 Replied in ticket", "closed": "🔒 Closed ticket"}
     embed.description += "\n\n" + "\n".join(
@@ -10341,7 +10458,7 @@ async def send_ticket_panel(ctx, kinds, title):
   try:
     embed_colour = discord.Colour(int(colour, 16))
   except (TypeError, ValueError):
-    embed_colour = discord.Colour.from_rgb(145, 55, 255)
+    embed_colour = _theme_colour("accent_primary")
   descriptions = {
     "buy": "🛒 **Buy** — Purchase something from our shop.",
     "sell": "📦 **Sell** — Sell an item through our shop.",
@@ -10383,7 +10500,7 @@ async def exchangepanel(ctx):
   try:
     embed_colour = discord.Colour(int(colour, 16))
   except (TypeError, ValueError):
-    embed_colour = discord.Colour.from_rgb(145, 55, 255)
+    embed_colour = _theme_colour("accent_primary")
 
   embed = discord.Embed(
     title="💱 NEBULA SHOP — EXCHANGE CENTER",
@@ -10544,7 +10661,7 @@ async def create_ticket_from_command(ctx, kind: str):
   try:
     embed_colour = discord.Colour(int(colour, 16))
   except (TypeError, ValueError):
-    embed_colour = discord.Colour.from_rgb(145, 55, 255)
+    embed_colour = _theme_colour("accent_primary")
   ticket_guidance = {
     "buy": "Please share the product/service you want, your budget, and any preferences. Our sales team will help you with availability and pricing.",
     "sell": "Please provide the item/service you are offering, your asking price, stock, and delivery details. Our team will review your offer.",
@@ -10930,7 +11047,7 @@ async def ticket_transcript(ctx, channel: Optional[discord.TextChannel] = None):
       f"Generated both **HTML** and **TXT** transcripts for {target_channel.mention}.\n"
       "The ticket remains **open**."
     ),
-    colour=discord.Colour.from_rgb(145, 55, 255),
+    colour=_theme_colour("accent_primary"),
     timestamp=discord.utils.utcnow(),
   )
   embed.add_field(
@@ -11017,7 +11134,7 @@ async def ticketai(ctx, channel: Optional[discord.TextChannel] = None):
   embed = discord.Embed(
     title=f"🎟️ Ticket AI Summary • #{target_channel.name}",
     description=summary_text[:3800],
-    colour=discord.Colour.from_rgb(145, 55, 255),
+    colour=_theme_colour("accent_primary"),
     timestamp=discord.utils.utcnow(),
   )
   embed.set_footer(text=f"Type: {str(kind).title()} • Channel ID: {target_channel.id}")
@@ -11030,7 +11147,7 @@ async def panelcolour(ctx, colour: str):
   try:
     int(colour.strip("#"), 16)
   except ValueError:
-    raise commands.BadArgument("Use a hex colour such as `#5865F2`.")
+    raise commands.BadArgument(f"Use a hex colour such as `#{THEME_PANEL_DEFAULT_HEX}`.")
   db.execute("INSERT INTO ticket_settings(guild_id,panel_colour) VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET panel_colour=excluded.panel_colour",
         (ctx.guild.id, colour.strip("#")))
   db.commit()
@@ -11041,7 +11158,19 @@ async def panelcolour(ctx, colour: str):
 async def panelconfig(ctx):
   await ensure_mod(ctx, "manage_guild")
   category_id, ping_id, view_id, claim_id, welcome, colour = ticket_settings(ctx.guild.id)
-  await ctx.reply(f"**Ticket configuration**\nCategory: `{category_id}`\nPing role: `{ping_id}`\nView role: `{view_id}`\nClaim role: `{claim_id}`\nColour: `#{colour}`\nWelcome: {welcome}")
+  try:
+    embed_colour = discord.Colour(int(colour, 16))
+  except (TypeError, ValueError):
+    embed_colour = _theme_colour("accent_primary")
+  embed = discord.Embed(title="🎛️ Ticket Panel Configuration", colour=embed_colour, timestamp=discord.utils.utcnow())
+  embed.add_field(name="Category", value=f"`{category_id}`" if category_id else "Not set", inline=True)
+  embed.add_field(name="Ping Role", value=f"<@&{ping_id}>" if ping_id else "Not set", inline=True)
+  embed.add_field(name="View Role", value=f"<@&{view_id}>" if view_id else "Not set", inline=True)
+  embed.add_field(name="Claim Role", value=f"<@&{claim_id}>" if claim_id else "Not set", inline=True)
+  embed.add_field(name="Panel Colour", value=f"`#{colour}`", inline=True)
+  embed.add_field(name="Welcome Message", value=str(welcome)[:900], inline=False)
+  embed.set_footer(text="Nebula Manager • Panel Settings")
+  await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.command()
@@ -11220,7 +11349,7 @@ async def welcome_preview(ctx):
       "📺 Digital Subscriptions\n🎁 Roblox & Digital Items\n\n"
       "🎟️ **SUPPORT**\nNeed help? Create a ticket. Our team is ready to assist with purchases, sales, middleman services & general support.\n\n"
       "🛡️ SAFE • TRUSTED • FAST • PREMIUM"),
-    color=discord.Color.from_rgb(177, 65, 255))
+    color=_theme_colour("accent_vibrant"))
   embed.add_field(name="📅 Joined", value=discord.utils.format_dt(joined, style="F"), inline=True)
   embed.add_field(name="👥 Total Members", value=f"**{member_number}**", inline=True)
   embed.add_field(name="🏷️ Member Number", value=f"**#{member_number}**", inline=True)
@@ -11250,7 +11379,7 @@ async def welcome_settings(ctx):
   role_id = role_row[0] if role_row and role_row[0] else DEFAULT_WELCOME_ROLE_ID
   role = ctx.guild.get_role(role_id) if role_id else None
   labels = {1:"Cosmic Marketplace",2:"Royal Nebula",3:"Neon Energy",4:"Saturn Orbit",5:"Minimal Aura",6:"Lunar Eclipse"}
-  embed = discord.Embed(title="⚙️ Welcome Channel Control", color=discord.Color.from_rgb(177,65,255))
+  embed = discord.Embed(title="⚙️ Welcome Channel Control", color=_theme_colour("accent_vibrant"))
   embed.add_field(name="Status", value="Enabled" if enabled and channel_id else "Disabled", inline=True)
   embed.add_field(name="Welcome channel", value=f"<#{channel_id}>" if channel_id else "Not set", inline=True)
   embed.add_field(name="Automatic role", value=role.mention if role else f"Not found (`{role_id}`)", inline=True)
@@ -11300,24 +11429,33 @@ def _make_nebula_welcome_card(member: discord.Member, avatar_bytes: bytes, style
     raise RuntimeError("Pillow is not installed")
 
   width, height = 1400, 700
+  bg_obs = _theme_rgb("bg_obsidian")
+  bg_mid = _theme_rgb("bg_midnight")
+  surf_card = _theme_rgb("surface_card")
+  txt_pri = _theme_rgb("text_primary")
+  txt_sec = _theme_rgb("text_secondary")
   palettes = {
-    1: ((190, 82, 255), (120, 48, 210), (235, 190, 255)),
+    1: (_theme_rgb("accent_vibrant"), _theme_rgb("accent_primary"), _theme_rgb("accent_lavender")),
     2: ((238, 190, 92), (170, 119, 48), (255, 225, 155)),
-    3: ((40, 225, 255), (30, 150, 210), (170, 250, 255)),
-    4: ((100, 155, 255), (65, 105, 205), (190, 215, 255)),
-    5: ((205, 170, 255), (135, 105, 180), (240, 225, 255)),
-    6: ((180, 130, 255), (100, 65, 170), (225, 205, 255)),
+    3: (_theme_rgb("accent_indigo"), _theme_rgb("accent_primary"), _theme_rgb("accent_lavender")),
+    4: ((100, 155, 255), _theme_rgb("accent_indigo"), (190, 215, 255)),
+    5: (_theme_rgb("accent_lavender"), _theme_rgb("accent_primary"), (240, 225, 255)),
+    6: (_theme_rgb("accent_magenta"), _theme_rgb("accent_vibrant"), _theme_rgb("accent_lavender")),
   }
   accent, accent_mid, accent_light = palettes.get(style, palettes[1])
 
-  # Deep-space background with two soft nebula glows.
-  base = Image.new("RGB", (width, height), (8, 6, 20))
+  # Deep obsidian-to-midnight background with harmonized purple glows.
+  base = Image.new("RGB", (width, height), bg_obs)
   px = base.load()
   for y in range(height):
     for x in range(width):
       g1 = max(0.0, 1 - (((x-1120)/520)**2 + ((y-150)/390)**2))
       g2 = max(0.0, 1 - (((x-180)/480)**2 + ((y-610)/330)**2))
-      px[x, y] = (int(8 + 45*g1 + 24*g2), int(5 + 12*g1 + 5*g2), int(19 + 78*g1 + 48*g2))
+      px[x, y] = (
+        min(255, int(bg_obs[0] + 44*g1 + 18*g2)),
+        min(255, int(bg_obs[1] + 18*g1 + 10*g2)),
+        min(255, int(bg_obs[2] + 72*g1 + 42*g2)),
+      )
 
   draw = ImageDraw.Draw(base)
   # Subtle stars using an isolated RNG so global random state is never mutated.
@@ -11325,28 +11463,28 @@ def _make_nebula_welcome_card(member: discord.Member, avatar_bytes: bytes, style
   for _ in range(115):
     sx, sy = card_rng.randint(35, width-35), card_rng.randint(35, height-35)
     r = card_rng.choice((1, 1, 2))
-    draw.ellipse((sx-r, sy-r, sx+r, sy+r), fill=(130, 105, 170))
+    draw.ellipse((sx-r, sy-r, sx+r, sy+r), fill=accent_light)
 
-  # Main rounded frame and vertical divider.
+  # Glassmorphic dark-violet card frame and divider driven by NEBULA_THEME tokens.
   draw.rounded_rectangle((18, 18, width-18, height-18), radius=42,
-                         fill=(12, 8, 27), outline=accent, width=5)
+                         fill=bg_mid, outline=accent_mid, width=4)
   draw.rounded_rectangle((42, 42, width-42, height-42), radius=32,
-                         outline=(75, 38, 112), width=2)
-  draw.line((865, 95, 865, 565), fill=(93, 48, 135), width=3)
+                         fill=surf_card, outline=accent, width=2)
+  draw.line((865, 95, 865, 565), fill=accent_mid, width=3)
 
   # Left column: server branding and useful information.
-  draw.text((82, 82), "NEBULA SHOP", font=_welcome_font(42, True), fill=(255, 248, 255))
+  draw.text((82, 82), "NEBULA SHOP", font=_welcome_font(42, True), fill=txt_pri)
   draw.text((84, 132), "DIGITAL MARKETPLACE", font=_welcome_font(20, True), fill=accent_light)
   draw.text((82, 205), "WELCOME TO", font=_welcome_font(27, True), fill=accent_light)
-  draw.text((82, 246), "NEBULA SHOP!", font=_welcome_font(54, True), fill=(255, 255, 255))
-  draw.text((85, 318), "A trusted place for smooth and secure", font=_welcome_font(22), fill=(213, 199, 230))
-  draw.text((85, 350), "digital services and transactions.", font=_welcome_font(22), fill=(213, 199, 230))
+  draw.text((82, 246), "NEBULA SHOP!", font=_welcome_font(54, True), fill=txt_pri)
+  draw.text((85, 318), "A trusted place for smooth and secure", font=_welcome_font(22), fill=txt_sec)
+  draw.text((85, 350), "digital services and transactions.", font=_welcome_font(22), fill=txt_sec)
 
   draw.text((84, 414), "SERVICES", font=_welcome_font(22, True), fill=accent_light)
-  draw.text((84, 450), "Blox Fruits  •  Gamepasses  •  Nitro", font=_welcome_font(19, True), fill=(244, 235, 255))
-  draw.text((84, 480), "Server Boosts  •  Subscriptions  •  Digital Items", font=_welcome_font(18), fill=(218, 205, 235))
+  draw.text((84, 450), "Blox Fruits  •  Gamepasses  •  Nitro", font=_welcome_font(19, True), fill=txt_pri)
+  draw.text((84, 480), "Server Boosts  •  Subscriptions  •  Digital Items", font=_welcome_font(18), fill=txt_sec)
   draw.text((84, 530), "SUPPORT", font=_welcome_font(20, True), fill=accent_light)
-  draw.text((84, 562), "Need help? Open a ticket — our team is ready.", font=_welcome_font(17), fill=(218, 205, 235))
+  draw.text((84, 562), "Need help? Open a ticket — our team is ready.", font=_welcome_font(17), fill=txt_sec)
 
   # Right column: member avatar and identity.
   avatar_size = 230
@@ -11390,18 +11528,18 @@ def _make_nebula_welcome_card(member: discord.Member, avatar_bytes: bytes, style
       display_name = display_name[:-1]
   except Exception:
     pass
-  draw.text((925, 430), display_name, font=name_font, fill=(255, 255, 255))
-  draw.rounded_rectangle((925, 492, 1330, 548), radius=24, fill=(43, 17, 68), outline=accent_mid, width=2)
-  draw.text((960, 505), f"MEMBER  #{member_number}", font=_welcome_font(26, True), fill=(255, 255, 255))
+  draw.text((925, 430), display_name, font=name_font, fill=txt_pri)
+  draw.rounded_rectangle((925, 492, 1330, 548), radius=24, fill=_theme_rgb("surface_elevated"), outline=accent_mid, width=2)
+  draw.text((960, 505), f"MEMBER  #{member_number}", font=_welcome_font(26, True), fill=txt_pri)
 
   # Display join time in India local time, without a timezone suffix/label.
   joined = member.joined_at or datetime.now(timezone.utc)
   india_tz = timezone(timedelta(hours=5, minutes=30))
   joined_local = joined.astimezone(india_tz)
   joined_text = joined_local.strftime("JOINED  %d %b %Y  •  %I:%M %p")
-  draw.line((75, 625, width-75, 625), fill=(75, 42, 105), width=2)
-  draw.text((84, 645), joined_text, font=_welcome_font(19, True), fill=(218, 198, 238))
-  draw.text((1000, 645), f"TOTAL MEMBERS  {member_number}", font=_welcome_font(19, True), fill=(218, 198, 238))
+  draw.line((75, 625, width-75, 625), fill=accent_mid, width=2)
+  draw.text((84, 645), joined_text, font=_welcome_font(19, True), fill=txt_sec)
+  draw.text((1000, 645), f"TOTAL MEMBERS  {member_number}", font=_welcome_font(19, True), fill=txt_sec)
 
   output = io.BytesIO()
   base.save(output, format="PNG", optimize=True)
@@ -11678,7 +11816,7 @@ async def send_welcome_message(member):
       "Need help? Create a ticket. Our team is ready to assist with purchases, sales, middleman services & general support.\n\n"
       "🛡️ SAFE • TRUSTED • FAST • PREMIUM"
     ),
-    color=discord.Color.from_rgb(177, 65, 255)
+    color=_theme_colour("accent_vibrant")
   )
   embed.add_field(name="📅 Joined", value=joined_display, inline=True)
   embed.add_field(name="👥 Total Members", value=f"**{total_members}**", inline=True)
@@ -11731,7 +11869,7 @@ async def mod_stats(ctx, member: Optional[discord.Member] = None):
   embed = discord.Embed(
     title=f"🛡️ Moderator Statistics • {member.display_name}",
     description=details[:3500],
-    colour=discord.Colour.from_rgb(145, 55, 255)
+    colour=_theme_colour("accent_primary")
   )
   embed.add_field(name="Total tracked actions", value=f"**{total}**", inline=False)
   embed.set_thumbnail(url=member.display_avatar.url)
@@ -11810,7 +11948,7 @@ async def send_bot_command_log(guild, *, user, command_name, channel=None, statu
       log_channel = await bot.fetch_channel(BOT_COMMAND_LOG_CHANNEL_ID)
     except (discord.NotFound, discord.Forbidden, discord.HTTPException):
       return
-  colour = discord.Colour.from_rgb(46, 204, 113) if status == "SUCCESS" else discord.Colour.from_rgb(231, 76, 60)
+  colour = _theme_colour("success") if status == "SUCCESS" else _theme_colour("danger")
   embed = discord.Embed(
     title=("✅ Command executed" if status == "SUCCESS" else "❌ Command failed"),
     colour=colour,
@@ -13048,7 +13186,7 @@ async def _execute_ai_discord_action(ctx: commands.Context, args: dict) -> str:
       ctx.author,
       member,
       f"**Action:** Active timeout removed\n**Reason:** {reason}",
-      discord.Colour.from_rgb(46, 204, 113),
+      _theme_colour("success"),
     )
     return f"🔊 Removed timeout from {member.mention}."
   if action == "kick":
@@ -13062,7 +13200,7 @@ async def _execute_ai_discord_action(ctx: commands.Context, args: dict) -> str:
       ctx.author,
       member,
       f"**Reason:** {reason}",
-      discord.Colour.from_rgb(243, 156, 18),
+      _theme_colour("warning"),
     )
     return f"👢 Kicked {member}."
   if action == "ban":
@@ -13076,7 +13214,7 @@ async def _execute_ai_discord_action(ctx: commands.Context, args: dict) -> str:
       ctx.author,
       member,
       f"**Reason:** {reason}",
-      discord.Colour.from_rgb(231, 76, 60),
+      _theme_colour("danger"),
     )
     return f"🔨 Banned {member}."
   raise commands.BadArgument("That AI action is not supported.")
@@ -13531,7 +13669,7 @@ async def ai_on(ctx: commands.Context, *, target: Optional[str] = None):
     denied = discord.Embed(
       title="⛔ Permission Denied",
       description="Only the **Main Owner** can enable or disable the AI assistant.",
-      colour=discord.Colour.from_rgb(231, 76, 60),
+      colour=_theme_colour("danger"),
     )
     denied.set_footer(text="Nebula Manager • AI Access Control")
     return await _send_ai_status_reply(ctx, embed=denied)
@@ -13548,7 +13686,7 @@ async def ai_on(ctx: commands.Context, *, target: Optional[str] = None):
           "Nebula's AI assistant is now **enabled** server-wide and all channel/category restrictions were cleared.\n\n"
           "*Saved persistently — this setting will remain active after bot restarts.*"
         ),
-        colour=discord.Colour.from_rgb(46, 204, 113),
+        colour=_theme_colour("success"),
         timestamp=discord.utils.utcnow(),
       )
       embed.add_field(name="Updated by", value=ctx.author.mention, inline=True)
@@ -13570,7 +13708,7 @@ async def ai_on(ctx: commands.Context, *, target: Optional[str] = None):
         f"Removed the AI restriction for {label}.{extra_note}\n\n"
         "*Saved persistently — this setting will remain active after bot restarts.*"
       ),
-      colour=discord.Colour.from_rgb(46, 204, 113),
+      colour=_theme_colour("success"),
       timestamp=discord.utils.utcnow(),
     )
     embed.add_field(name="Target", value=label, inline=True)
@@ -13594,7 +13732,7 @@ async def ai_on(ctx: commands.Context, *, target: Optional[str] = None):
       "• Responding when `nebula` is mentioned in chat\n\n"
       f"*Saved persistently — this setting will remain active after bot restarts.*{scope_note}"
     ),
-    colour=discord.Colour.from_rgb(46, 204, 113),
+    colour=_theme_colour("success"),
     timestamp=discord.utils.utcnow(),
   )
   embed.add_field(name="Updated by", value=ctx.author.mention, inline=True)
@@ -13613,7 +13751,7 @@ async def ai_off(ctx: commands.Context, *, target: Optional[str] = None):
     denied = discord.Embed(
       title="⛔ Permission Denied",
       description="Only the **Main Owner** can enable or disable the AI assistant.",
-      colour=discord.Colour.from_rgb(231, 76, 60),
+      colour=_theme_colour("danger"),
     )
     denied.set_footer(text="Nebula Manager • AI Access Control")
     return await _send_ai_status_reply(ctx, embed=denied)
@@ -13632,7 +13770,7 @@ async def ai_off(ctx: commands.Context, *, target: Optional[str] = None):
         f"• Use `{active_prefix}aion {tid}` (or `{active_prefix}aion all`) to re-enable.\n\n"
         "*Saved persistently — this setting will survive bot restarts.*"
       ),
-      colour=discord.Colour.from_rgb(231, 76, 60),
+      colour=_theme_colour("danger"),
       timestamp=discord.utils.utcnow(),
     )
     embed.add_field(name="Target", value=label, inline=True)
@@ -13652,7 +13790,7 @@ async def ai_off(ctx: commands.Context, *, target: Optional[str] = None):
       "Moderation commands, tickets, orders, and all other bot features continue working normally.\n"
       "*Saved persistently — this setting will survive bot restarts.*"
     ),
-    colour=discord.Colour.from_rgb(231, 76, 60),
+    colour=_theme_colour("danger"),
     timestamp=discord.utils.utcnow(),
   )
   embed.add_field(name="Updated by", value=ctx.author.mention, inline=True)
@@ -13676,7 +13814,7 @@ async def ai_status(ctx: commands.Context):
 
   embed = discord.Embed(
     title="🤖 Nebula AI Status",
-    colour=discord.Colour.from_rgb(46, 204, 113) if server_enabled else discord.Colour.from_rgb(231, 76, 60),
+    colour=_theme_colour("success") if server_enabled else _theme_colour("danger"),
     timestamp=discord.utils.utcnow(),
   )
   embed.add_field(
@@ -13763,7 +13901,7 @@ async def shophealthai(ctx):
   embed = discord.Embed(
     title="📈 Nebula Shop Health Report",
     description=analysis[:3800],
-    colour=discord.Colour.from_rgb(145, 55, 255),
+    colour=_theme_colour("accent_primary"),
     timestamp=discord.utils.utcnow(),
   )
   embed.add_field(
@@ -13979,7 +14117,7 @@ class ReactionCheckView(discord.ui.View):
         f"❌ Not reacted: **{len(self.not_reacted_members)}**  •  "
         f"👥 Total: **{len(self.reacted_members) + len(self.not_reacted_members)}**"
       ),
-      colour=discord.Colour.from_rgb(125, 75, 210),
+      colour=_theme_colour("accent_primary"),
     )
     embed.set_footer(text=f"Page {self.page + 1}/{self.page_count}")
     return embed
@@ -14145,7 +14283,7 @@ async def reaction_check(ctx, *, arguments: str = ""):
       title="🔎 Member Reaction Check",
       description=f"**Member:** {member.mention}\n**Status:** {status}\n"
                   f"**Message:** [Jump to message]({message.jump_url})",
-      colour=discord.Colour.from_rgb(46, 204, 113) if did_react else discord.Colour.from_rgb(231, 76, 60),
+      colour=_theme_colour("success") if did_react else _theme_colour("danger"),
     )
     embed.set_footer(text="Nebula Manager • Reaction Check")
     return await ctx.reply(embed=embed, mention_author=False)
@@ -14346,7 +14484,7 @@ async def on_message(message):
           hold_embed = discord.Embed(
             title="📩  CUSTOMER REPLIED — HOLD RELEASED",
             description=f"The ticket creator has replied in {message.channel.mention}. Your hold notification has been completed.",
-            colour=discord.Colour.from_rgb(46, 204, 113),
+            colour=_theme_colour("success"),
             timestamp=message.created_at
           )
           hold_embed.add_field(name="Customer", value=message.author.mention, inline=True)
@@ -14411,7 +14549,7 @@ async def on_message(message):
         try:
           notification = discord.Embed(
             title="You were pinged while AFK",
-            colour=discord.Colour.from_rgb(145, 55, 255),
+            colour=_theme_colour("accent_primary"),
             timestamp=message.created_at
           )
           notification.add_field(name="From", value=str(message.author), inline=False)
@@ -14702,7 +14840,7 @@ async def guess_start(ctx, minimum: int = 1, maximum: int = 100):
       "Type `$guess <number>` to make a guess.\n"
       "Hints: too high/low, even/odd, and close/far. First correct guess wins!"
     ),
-    colour=discord.Colour.purple()
+    colour=_theme_colour("accent_primary")
   )
   embed.set_footer(text="Nebula Manager • No cooldown")
   await ctx.reply(embed=embed)
@@ -14714,7 +14852,7 @@ async def guess_start(ctx, minimum: int = 1, maximum: int = 100):
       f"The correct number is **{answer:,}**.\n"
       "Keep this private so everyone gets a fair chance!"
     ),
-    colour=discord.Colour.purple()
+    colour=_theme_colour("accent_primary")
   )
   if not getattr(ctx.author, "bot", False):
     try:
@@ -14820,7 +14958,7 @@ async def guess_number(ctx, guess_input: str):
   embed = discord.Embed(
     title="🏆 Correct Guess!",
     description=f"{ctx.author.mention} guessed **{answer:,}** correctly and won the game!",
-    colour=discord.Colour.gold()
+    colour=_theme_colour("accent_magenta")
   )
   embed.set_footer(text="Start another game with $guessstart")
   await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions(users=True))
@@ -14834,7 +14972,7 @@ async def guess_number(ctx, guess_input: str):
           f"{ctx.author.mention} won the game in **{ctx.channel.mention}**!\n"
           f"The correct number was **{answer:,}**."
         ),
-        colour=discord.Colour.gold()
+        colour=_theme_colour("accent_magenta")
       )
       if not getattr(starter, "bot", False):
         try:
@@ -14902,7 +15040,7 @@ async def _send_guess_leaderboard(ctx, daily=False):
     member = ctx.guild.get_member(user_id)
     display = member.display_name if member else f"User {user_id}"
     lines.append(f"**{rank}.** {display} — **{wins} wins**")
-  embed = discord.Embed(title=title, description="\n".join(lines), colour=discord.Colour.purple())
+  embed = discord.Embed(title=title, description="\n".join(lines), colour=_theme_colour("accent_primary"))
   embed.set_footer(text="Nebula Manager • Guess the Number")
   await ctx.reply(embed=embed)
 
@@ -15004,7 +15142,7 @@ def ttt_embed(board, player_x, player_o, turn, status="In progress", seconds_lef
     embed = discord.Embed(
         title="🎮  TIC TAC TOE",
         description=f"*A classic 3×3 battle!*\n\n{board_text}",
-        color=discord.Color.from_rgb(170, 65, 255),
+        color=_theme_colour("accent_vibrant"),
     )
     embed.add_field(name="❌  Player X", value=f"{player_x.mention}\n{ttt_stats_text(player_x.guild.id, player_x)}", inline=True)
     embed.add_field(name="⭕  Player O", value=f"{player_o.mention}\n{ttt_stats_text(player_o.guild.id, player_o)}", inline=True)
@@ -15026,17 +15164,17 @@ def ttt_result_embed(game, result, winner=None):
     if winner:
         title = "🏆  Game Over!"
         description = f"🎉 **{winner.mention} won the match!**"
-        color = discord.Color.from_rgb(90, 235, 155)
+        color = _theme_colour("success")
         result_value = f"🏆 Winner: {winner.mention}"
     elif result == "draw":
         title = "🤝  It's a Draw!"
         description = "Both players played well. Nobody won this round."
-        color = discord.Color.from_rgb(150, 130, 255)
+        color = _theme_colour("accent_lavender")
         result_value = "🤝 Result: Draw"
     else:
         title = "🛑  Game Stopped"
         description = "The match was stopped by a player."
-        color = discord.Color.from_rgb(190, 90, 100)
+        color = _theme_colour("danger")
         result_value = "Game status: Stopped"
 
     embed = discord.Embed(title=title, description=description, color=color)
@@ -15572,7 +15710,7 @@ async def send_ttt_lobby(ctx):
                 "Click **Join Game** to take a player slot.\n\n"
                 "Players joined: **0/2**"
             ),
-            color=discord.Color.from_rgb(125, 75, 210),
+            color=_theme_colour("accent_primary"),
         ),
         view=lobby,
     )
@@ -15612,7 +15750,7 @@ async def ttt(ctx, player1: Optional[discord.Member] = None, player2: Optional[d
                     "• Each turn has a live countdown.\n"
                     "• Wins, draws, streaks and match statistics are tracked."
                 ),
-                color=discord.Color.from_rgb(125, 75, 210),
+                color=_theme_colour("accent_primary"),
             ),
             view=lobby,
         )
@@ -15628,7 +15766,7 @@ async def ttt(ctx, player1: Optional[discord.Member] = None, player2: Optional[d
             embed=discord.Embed(
                 title="Tic Tac Toe Challenge",
                 description=f"{ctx.author.mention} wants to play against you.\nAccept or decline below.",
-                color=discord.Color.from_rgb(125, 75, 210),
+                color=_theme_colour("accent_primary"),
             ),
             view=challenge,
         )
@@ -15737,7 +15875,7 @@ def _build_health_embed(guild: Optional[discord.Guild] = None, *, startup: bool 
   gemini_status = f"`{model}` ({'Key set' if gemini_key_set else 'No key'})"
 
   is_ok = str(integrity).lower() == "ok" and not BOT_FORCE_STOPPED
-  colour = discord.Colour.from_rgb(46, 204, 113) if is_ok else discord.Colour.from_rgb(243, 156, 18)
+  colour = _theme_colour("success") if is_ok else _theme_colour("warning")
   title = "🟢 Nebula Manager • Startup Health" if startup else ("🟢 Nebula Manager • System Health" if is_ok else "🟡 Nebula Manager • System Health")
 
   embed = discord.Embed(title=title, colour=colour, timestamp=discord.utils.utcnow())
@@ -15806,10 +15944,10 @@ async def health_command(ctx):
 
 
 DEFAULT_ACTIVITY_TIERS = [
-  ("🌱 Active Member", 2000, discord.Colour.from_rgb(46, 204, 113)),
-  ("⚡ Regular", 10000, discord.Colour.from_rgb(52, 152, 219)),
-  ("🔥 Super Active", 30000, discord.Colour.from_rgb(230, 126, 34)),
-  ("👑 Server Legend", 100000, discord.Colour.from_rgb(241, 196, 15)),
+  ("🌱 Active Member", 2000, _theme_colour("success")),
+  ("⚡ Regular", 10000, _theme_colour("accent_indigo")),
+  ("🔥 Super Active", 30000, _theme_colour("accent_vibrant")),
+  ("👑 Server Legend", 100000, _theme_colour("accent_magenta")),
 ]
 ACTIVITY_XP_COOLDOWN_SECONDS = 5
 
@@ -15908,7 +16046,7 @@ class ActivityLeaderboardView(discord.ui.View):
     embed = discord.Embed(
       title=f"🏆 {self.guild.name} • Activity Leaderboard",
       description="\n".join(lines) if lines else "No activity recorded yet.",
-      colour=discord.Colour.from_rgb(145, 55, 255),
+      colour=_theme_colour("accent_primary"),
       timestamp=discord.utils.utcnow(),
     )
     embed.set_footer(text=f"Page {self.page}/{total_pages} • {len(self.rows)} member(s)")
@@ -16009,7 +16147,7 @@ async def activity_setup(ctx):
       + (f"**Created:** {', '.join(created)}\n" if created else "")
       + (f"**Linked existing:** {', '.join(reused)}\n" if reused else "")
     ),
-    colour=discord.Colour.from_rgb(46, 204, 113),
+    colour=_theme_colour("success"),
   )
   embed.set_footer(text="Customize anytime with $activityrole <xp> <@role>")
   await ctx.reply(embed=embed, allowed_mentions=discord.AllowedMentions.none())
@@ -16055,7 +16193,7 @@ async def activity_rank(ctx, member: Optional[discord.Member] = None):
   next_tier = next(((rid, int(mxp), rname) for rid, mxp, rname in tiers if xp < int(mxp)), None)
   embed = discord.Embed(
     title=f"📊 Activity • {target.display_name}",
-    colour=target.top_role.colour if target.top_role.colour.value else discord.Colour.from_rgb(145, 55, 255),
+    colour=target.top_role.colour if target.top_role.colour.value else _theme_colour("accent_primary"),
   )
   embed.set_thumbnail(url=target.display_avatar.url)
   embed.add_field(name="🏆 Rank", value=f"`#{rank_pos}`", inline=True)
@@ -16319,7 +16457,7 @@ async def on_command_error(ctx, error):
   embed = discord.Embed(
     title="⛔ Permission Denied" if permission_denied else "❌ Invalid Command Usage",
     description="You aren't authorized to use this command." if permission_denied else message,
-    colour=discord.Colour.from_rgb(231, 76, 60)
+    colour=_theme_colour("danger")
   )
   embed.add_field(name="⚠️ Reason", value=f"> {message[:1000]}", inline=False)
   embed.add_field(name="⌨️ Correct Usage", value=f"```{usage[:900]}```", inline=False)
@@ -16394,7 +16532,7 @@ async def _send_owner_error_alert(
 
   embed = discord.Embed(
     title="🚨 Command Bug / Error Alert",
-    colour=discord.Colour.from_rgb(231, 76, 60),
+    colour=_theme_colour("danger"),
     timestamp=discord.utils.utcnow(),
   )
   embed.add_field(name="⌨️ Command", value=f"`{str(command_name)[:100]}` ({source})", inline=True)
@@ -16434,7 +16572,7 @@ async def error_alert_status(ctx):
   enabled, owner_id = _get_error_alert_settings()
   embed = discord.Embed(
     title="🚨 Error & Bug DM Alerts",
-    colour=discord.Colour.from_rgb(46, 204, 113) if enabled else discord.Colour.from_rgb(149, 165, 166),
+    colour=_theme_colour("success") if enabled else _theme_colour("muted"),
   )
   embed.add_field(name="Status", value="🟢 **ON**" if enabled else "⚪ **OFF**", inline=True)
   embed.add_field(name="Alert Recipient", value=f"<@{owner_id}> (`{owner_id}`)", inline=True)
@@ -16483,7 +16621,7 @@ async def list_bot_servers(ctx):
   embed = discord.Embed(
     title=f"🌐 Nebula Manager Servers ({len(guilds)})",
     description="\n\n".join(lines)[:4000],
-    colour=discord.Colour.from_rgb(145, 55, 255),
+    colour=_theme_colour("accent_primary"),
     timestamp=discord.utils.utcnow(),
   )
   embed.set_footer(text="Use $serverinvite <id> (DMs you link if permitted) or $leaveserver <id>")
@@ -16556,7 +16694,7 @@ async def on_guild_join(guild: discord.Guild):
 
   embed = discord.Embed(
     title="🚨 Bot Added to a New Server!",
-    colour=discord.Colour.from_rgb(243, 156, 18),
+    colour=_theme_colour("warning"),
     timestamp=discord.utils.utcnow(),
   )
   embed.add_field(name="🌐 Server", value=f"**{guild.name}** (`{guild.id}`)", inline=False)
@@ -16610,7 +16748,7 @@ async def log_slash_command_error(interaction: discord.Interaction, error: disco
     embed = discord.Embed(
       title="⛔ Permission Denied",
       description=f"You can't use **/{command_name}** because you aren't authorized to use it.",
-      colour=discord.Colour.from_rgb(231, 76, 60)
+      colour=_theme_colour("danger")
     )
     try:
       if interaction.response.is_done():

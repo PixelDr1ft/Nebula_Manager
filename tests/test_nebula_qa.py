@@ -993,3 +993,132 @@ def test_snipe_pager_view_buttons(bot_mod):
         assert inter.message.delete.called
 
     asyncio.run(_run())
+
+
+def test_nebula_theme_tokens_and_helpers(bot_mod):
+    """Verify centralized NEBULA_THEME tokens, helpers, and WCAG AA dark contrast anchors."""
+    expected = {
+        "bg_obsidian": "#0B0812",
+        "bg_midnight": "#130E20",
+        "surface_card": "#1B142C",
+        "surface_elevated": "#241B3B",
+        "accent_primary": "#8B5CF6",
+        "accent_vibrant": "#A855F7",
+        "accent_lavender": "#C084FC",
+        "accent_indigo": "#6366F1",
+        "accent_magenta": "#EC4899",
+        "text_primary": "#F8FAFC",
+        "text_secondary": "#94A3B8",
+    }
+    for key, value in expected.items():
+        assert bot_mod.NEBULA_THEME[key].upper() == value.upper()
+    assert bot_mod.THEME_PANEL_DEFAULT_HEX == "8B5CF6"
+    assert bot_mod._hex_to_rgb("#8B5CF6") == (139, 92, 246)
+    assert bot_mod._theme_rgb("surface_card") == (27, 20, 44)
+    assert bot_mod._theme_colour("accent_primary").value == 0x8B5CF6
+    assert bot_mod._theme_colour("accent_vibrant").value == 0xA855F7
+    assert bot_mod._theme_colour("unknown_key_fallback").value == 0x8B5CF6
+
+
+def test_no_legacy_hardcoded_theme_colors():
+    """Ensure legacy theme RGB/hex literals were completely replaced by NEBULA_THEME helpers."""
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parent.parent / "Nebula_manager.py").read_text(encoding="utf-8")
+    forbidden_patterns = [
+        "discord.Colour.from_rgb(145, 55, 255)",
+        "discord.Colour.from_rgb(125, 75, 210)",
+        "discord.Color.from_rgb(177, 65, 255)",
+        "discord.Color.from_rgb(177,65,255)",
+        "discord.Color.from_rgb(170, 65, 255)",
+        "5865F2",
+        "#11131a",
+        "#202330",
+    ]
+    for pat in forbidden_patterns:
+        assert pat not in source, f"Legacy theme color literal still present: {pat}"
+
+
+def test_ticket_transcript_uses_purple_theme_css(bot_mod):
+    """Verify build_ticket_transcript emits dark-purple glassmorphic CSS tokens and search UI."""
+    import asyncio
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    async def _run():
+        now = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
+        author = SimpleNamespace(
+            id=111222,
+            bot=False,
+            display_name="QA Tester",
+            __str__=lambda s: "qatester",
+        )
+        msg = SimpleNamespace(
+            author=author,
+            content="Testing dark purple transcript",
+            created_at=now,
+            attachments=[],
+            embeds=[],
+        )
+
+        async def _history(**kwargs):
+            yield msg
+
+        guild = MagicMock()
+        guild.get_member.return_value = author
+        channel = SimpleNamespace(
+            id=555666777,
+            name="ticket-qa",
+            guild=guild,
+            created_at=now,
+            history=_history,
+        )
+        html_buf, total, counts, stats, txt_buf = await bot_mod.build_ticket_transcript(
+            channel,
+            {"owner_id": 111222, "kind": "buy", "exported_by": "QA"},
+        )
+        assert total == 1
+        assert counts == {111222: 1}
+        html_text = html_buf.getvalue().decode("utf-8")
+        for css_token in (
+            "--bg-obsidian:#0B0812",
+            "--bg-midnight:#130E20",
+            "--surface-card:#1B142C",
+            "--accent-primary:#8B5CF6",
+            "--accent-vibrant:#A855F7",
+            "--accent-lavender:#C084FC",
+            "--text-primary:#F8FAFC",
+            "--text-secondary:#94A3B8",
+            "@media(max-width:640px)",
+            "@media(prefers-reduced-motion:reduce)",
+            "id='q'",
+        ):
+            assert css_token in html_text
+        assert b"NEBULA MANAGER - TICKET TRANSCRIPT" in txt_buf.getvalue()
+
+    asyncio.run(_run())
+
+
+def test_welcome_card_renders_dark_purple_png(bot_mod):
+    """Verify _make_nebula_welcome_card renders a 1400x700 PNG anchored in obsidian/midnight purple."""
+    import io
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from PIL import Image
+
+    avatar_io = io.BytesIO()
+    Image.new("RGBA", (64, 64), (139, 92, 246, 255)).save(avatar_io, format="PNG")
+    guild = SimpleNamespace(id=1516498288239706212, member_count=42, members=[])
+    member = SimpleNamespace(
+        id=1390380473913573426,
+        guild=guild,
+        display_name="QA Tester",
+        name="qatester",
+        joined_at=datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc),
+    )
+    out = bot_mod._make_nebula_welcome_card(member, avatar_io.getvalue(), style=1)
+    rendered = Image.open(out)
+    assert rendered.size == (1400, 700)
+    corner_pixel = rendered.getpixel((0, 0))
+    assert corner_pixel == bot_mod._theme_rgb("bg_obsidian")
