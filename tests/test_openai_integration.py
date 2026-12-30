@@ -239,7 +239,7 @@ def test_aistatus_gemini_only_ignores_openai_key(bot_mod, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-should-be-ignored")
 
     ctx = _make_ctx(bot_mod, is_admin=True)
-    asyncio.run(bot_mod.ai_status.callback(ctx))
+    asyncio.run(bot_mod.ai_status(ctx))
     embed = ctx.reply.call_args.kwargs["embed"]
     key_field = next(f for f in embed.fields if f.name == "API Key")
     model_field = next(f for f in embed.fields if f.name == "Model")
@@ -251,29 +251,29 @@ def test_all_ai_commands_individually(bot_mod, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyTestGeminiKey123456")
 
     unauth_ctx = _make_ctx(bot_mod, is_owner=False, is_admin=False)
-    asyncio.run(bot_mod.ai_on.callback(unauth_ctx, target=None))
+    asyncio.run(bot_mod.ai_on(unauth_ctx, target=None))
     assert "Permission Denied" in unauth_ctx.reply.call_args.kwargs["embed"].title
 
     owner_ctx = _make_ctx(bot_mod, is_owner=True, is_admin=True)
-    asyncio.run(bot_mod.ai_off.callback(owner_ctx, target=None))
+    asyncio.run(bot_mod.ai_off(owner_ctx, target=None))
     assert not bot_mod.ai_server_is_enabled(owner_ctx.guild.id)
-    asyncio.run(bot_mod.ai_on.callback(owner_ctx, target="all"))
+    asyncio.run(bot_mod.ai_on(owner_ctx, target="all"))
     assert bot_mod.ai_server_is_enabled(owner_ctx.guild.id)
 
     monkeypatch.setattr(bot_mod, "_run_ai_completion", AsyncMock(return_value="Gemini reply OK"))
     ai_ctx = _make_ctx(bot_mod)
-    asyncio.run(bot_mod.ai_assistant.callback(ai_ctx, question="hi"))
+    asyncio.run(bot_mod.ai_assistant(ai_ctx, question="hi"))
     assert ai_ctx.send.called or ai_ctx.reply.called
 
     monkeypatch.setattr(bot_mod, "_generate_ai_writer_text", AsyncMock(return_value="Polished announcement"))
     monkeypatch.setattr(bot_mod, "_send_say_style_message", AsyncMock())
     say_ctx = _make_ctx(bot_mod, is_admin=True)
-    asyncio.run(bot_mod.sayai.callback(say_ctx, prompt="rough notes"))
+    asyncio.run(bot_mod.sayai(say_ctx, prompt="rough notes"))
     assert bot_mod._send_say_style_message.called
 
     assert "announceai" in bot_mod.anai.aliases
     an_ctx = _make_ctx(bot_mod, is_admin=True)
-    asyncio.run(bot_mod.anai.callback(an_ctx, prompt="maintenance tonight"))
+    asyncio.run(bot_mod.anai(an_ctx, prompt="maintenance tonight"))
     assert an_ctx.channel.send.called
 
     monkeypatch.setattr(
@@ -283,7 +283,7 @@ def test_all_ai_commands_individually(bot_mod, monkeypatch):
     )
     monkeypatch.setattr(bot_mod, "_create_and_start_poll", AsyncMock())
     poll_ctx = _make_ctx(bot_mod, is_admin=True)
-    asyncio.run(bot_mod.pollai.callback(poll_ctx, notes="2h best flavor"))
+    asyncio.run(bot_mod.pollai(poll_ctx, notes="2h best flavor"))
     assert bot_mod._create_and_start_poll.called
 
     monkeypatch.setattr(
@@ -293,7 +293,7 @@ def test_all_ai_commands_individually(bot_mod, monkeypatch):
     )
     monkeypatch.setattr(bot_mod, "_post_restock_announcement", AsyncMock())
     restock_ctx = _make_ctx(bot_mod, is_admin=True)
-    asyncio.run(bot_mod.restockai.callback(restock_ctx, details="nitro 1m $5"))
+    asyncio.run(bot_mod.restockai(restock_ctx, details="nitro 1m $5"))
     assert bot_mod._post_restock_announcement.called
 
     monkeypatch.setattr(
@@ -302,7 +302,7 @@ def test_all_ai_commands_individually(bot_mod, monkeypatch):
         AsyncMock(return_value="TITLE: Shop Update\nBODY: Restocked today."),
     )
     embed_ctx = _make_ctx(bot_mod, is_admin=True)
-    asyncio.run(bot_mod.embedai.callback(embed_ctx, prompt="shop update"))
+    asyncio.run(bot_mod.embedai(embed_ctx, prompt="shop update"))
     assert bot_mod._send_say_style_message.called
 
 
@@ -328,27 +328,27 @@ def test_prefix_and_slash_hybrid_ai_commands_separately(bot_mod, monkeypatch):
     monkeypatch.setattr(bot_mod, "_run_ai_completion", AsyncMock(return_value="Hybrid Gemini OK"))
 
     p_ai = _make_ctx(bot_mod, interaction=False)
-    asyncio.run(bot_mod.ai_assistant.callback(p_ai, question="hello"))
+    asyncio.run(bot_mod.ai_assistant(p_ai, question="hello"))
     assert p_ai.send.called or p_ai.reply.called
 
     s_ai = _make_ctx(bot_mod, interaction=True)
-    asyncio.run(bot_mod.ai_assistant.callback(s_ai, question="hello"))
+    asyncio.run(bot_mod.ai_assistant(s_ai, question="hello"))
     assert s_ai.defer.called or s_ai.interaction.response.defer.called
 
     p_st = _make_ctx(bot_mod, is_admin=True, interaction=False)
-    asyncio.run(bot_mod.ai_status.callback(p_st))
+    asyncio.run(bot_mod.ai_status(p_st))
     assert p_st.reply.called
 
     s_st = _make_ctx(bot_mod, is_admin=True, interaction=True)
-    asyncio.run(bot_mod.ai_status.callback(s_st))
+    asyncio.run(bot_mod.ai_status(s_st))
     assert s_st.reply.called
 
     p_own = _make_ctx(bot_mod, is_owner=True, is_admin=True, interaction=False)
-    asyncio.run(bot_mod.ai_off.callback(p_own, target=None))
+    asyncio.run(bot_mod.ai_off(p_own, target=None))
     assert not bot_mod.ai_server_is_enabled(p_own.guild.id)
 
     s_own = _make_ctx(bot_mod, is_owner=True, is_admin=True, interaction=True)
-    asyncio.run(bot_mod.ai_on.callback(s_own, target="all"))
+    asyncio.run(bot_mod.ai_on(s_own, target="all"))
     assert bot_mod.ai_server_is_enabled(s_own.guild.id)
 
 

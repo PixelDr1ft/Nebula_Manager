@@ -58,7 +58,15 @@ def bot_mod(tmp_path_factory):
 
 
 def test_syntax_and_no_undefined_top_level_names():
-    py_compile.compile(str(BOT_PY), doraise=True)
+    all_sources = [
+        BOT_PY,
+        REPO_ROOT / "bot.py",
+        REPO_ROOT / "database.py",
+        REPO_ROOT / "theme.py",
+        *sorted((REPO_ROOT / "cogs").glob("*.py")),
+    ]
+    for src_path in all_sources:
+        py_compile.compile(str(src_path), doraise=True)
     src = BOT_PY.read_text(encoding="utf-8")
     tree = ast.parse(src)
     defined = set(dir(builtins))
@@ -152,7 +160,15 @@ def test_no_hardcoded_secrets_in_repository():
         r"sk-[A-Za-z0-9_\-]{20,}",
         r"(?:ghp_|github_pat_)[A-Za-z0-9_]{20,}",
     ]
-    for py_file in [BOT_PY, *(REPO_ROOT / "qa").glob("*.py")]:
+    source_paths = [
+        BOT_PY,
+        REPO_ROOT / "bot.py",
+        REPO_ROOT / "database.py",
+        REPO_ROOT / "theme.py",
+        *sorted((REPO_ROOT / "cogs").glob("*.py")),
+        *(REPO_ROOT / "qa").glob("*.py"),
+    ]
+    for py_file in source_paths:
         txt = py_file.read_text(encoding="utf-8")
         for pat in patterns:
             assert not re.search(pat, txt), f"Potential secret found in {py_file.name}"
@@ -176,8 +192,9 @@ def test_ai_repair_rollback_and_policy_guard(tmp_path):
     # 2. Verify rollback guard detects command removal & syntax errors in an isolated copy
     import py_compile
 
-    copy_bot = tmp_path / "Nebula_manager.py"
-    original = BOT_PY.read_text(encoding="utf-8")
+    bot_core_py = REPO_ROOT / "bot.py"
+    copy_bot = tmp_path / "bot.py"
+    original = bot_core_py.read_text(encoding="utf-8")
     mutated = original.replace("async def help(", "async def help_renamed(", 1)
     assert mutated != original
     copy_bot.write_text(mutated, encoding="utf-8")
@@ -800,7 +817,7 @@ def test_gemini_geo_restriction_vs_bad_request_and_live_probe(bot_mod):
     """Verify HTTP 400 geo-restriction is distinguished from invalid parameter 400 without exposing secrets."""
     from unittest.mock import MagicMock
 
-    assert "user location is not supported" in BOT_PY.read_text(encoding="utf-8").casefold()
+    assert "user location is not supported" in (REPO_ROOT / "cogs" / "ai_assistant.py").read_text(encoding="utf-8").casefold()
 
     geo_body = {"error": {"code": 400, "message": "User location is not supported for the API use.", "status": "FAILED_PRECONDITION"}}
     geo_exc = MagicMock()
@@ -888,7 +905,7 @@ def test_bug3_botinfo_single_dollar_prefix(bot_mod):
 
     ctx = MagicMock()
     ctx.reply = AsyncMock()
-    asyncio.run(bot_mod.botinfo.callback(ctx))
+    asyncio.run(bot_mod.botinfo(ctx))
     embed = ctx.reply.call_args.kwargs["embed"]
     fields = {f.name: f.value for f in embed.fields}
     assert any("Prefix" in k and v == "`$`" for k, v in fields.items())
@@ -912,7 +929,7 @@ def test_bug4_roles_line_boundary_chunking(bot_mod):
     ctx.guild = guild
     ctx.send = AsyncMock()
 
-    asyncio.run(bot_mod.roles.callback(ctx))
+    asyncio.run(bot_mod.roles(ctx))
     chunks = [call.args[0] for call in ctx.send.call_args_list]
     assert len(chunks) >= 2
     for ch in chunks:
@@ -1022,9 +1039,13 @@ def test_nebula_theme_tokens_and_helpers(bot_mod):
 
 def test_no_legacy_hardcoded_theme_colors():
     """Ensure legacy theme RGB/hex literals were completely replaced by NEBULA_THEME helpers."""
-    from pathlib import Path
-
-    source = (Path(__file__).resolve().parent.parent / "Nebula_manager.py").read_text(encoding="utf-8")
+    source_files = [
+        REPO_ROOT / "Nebula_manager.py",
+        REPO_ROOT / "bot.py",
+        REPO_ROOT / "database.py",
+        REPO_ROOT / "theme.py",
+        *sorted((REPO_ROOT / "cogs").glob("*.py")),
+    ]
     forbidden_patterns = [
         "discord.Colour.from_rgb(145, 55, 255)",
         "discord.Colour.from_rgb(125, 75, 210)",
@@ -1035,8 +1056,58 @@ def test_no_legacy_hardcoded_theme_colors():
         "#11131a",
         "#202330",
     ]
-    for pat in forbidden_patterns:
-        assert pat not in source, f"Legacy theme color literal still present: {pat}"
+    for path in source_files:
+        source = path.read_text(encoding="utf-8")
+        for pat in forbidden_patterns:
+            assert pat not in source, f"Legacy theme color literal {pat} still present in {path.name}"
+
+
+def test_modular_architecture_cogs_listeners_views_and_paths(bot_mod, tmp_path, monkeypatch):
+    """Verify all 7 Cogs, Cog listeners, persistent views, DB anchor, backup, and heartbeat paths."""
+    expected_cogs = {
+        "AIAssistantCog",
+        "AnalyticsCog",
+        "GamesCog",
+        "LTCWalletCog",
+        "ModerationCog",
+        "ShopOrdersCog",
+        "TicketsCog",
+    }
+    assert expected_cogs == set(bot_mod.bot.cogs.keys())
+    assert len(bot_mod.bot.persistent_views) >= 5
+    assert (REPO_ROOT / "Nebula_manager.backup.py").is_file()
+
+    # Cogs must use @commands.Cog.listener(...) rather than @bot.listen/@bot.event
+    for cog_file in sorted((REPO_ROOT / "cogs").glob("*.py")):
+        src = cog_file.read_text(encoding="utf-8")
+        assert "@bot.listen" not in src, f"@bot.listen still in {cog_file.name}"
+        assert "@bot.event" not in src, f"@bot.event still in {cog_file.name}"
+        assert "urllib.request" not in src, f"Blocking urllib.request still in {cog_file.name}"
+
+    # Verify database path anchors to project root when CWD has no DB and BOT_DB_PATH is unset
+    import database as db_mod
+    empty_cwd = tmp_path / "empty_launch_dir"
+    empty_cwd.mkdir()
+    old_cwd = pathlib.Path.cwd()
+    monkeypatch.delenv("BOT_DB_PATH", raising=False)
+    os.chdir(empty_cwd)
+    try:
+        resolved = pathlib.Path(db_mod.resolve_db_path()).resolve()
+        assert resolved == (REPO_ROOT / "moderation.sqlite3").resolve()
+    finally:
+        os.chdir(old_cwd)
+
+    # Verify dashboard_heartbeat.json target path stays anchored to REPO_ROOT
+    import inspect
+    hb_src = inspect.getsource(bot_mod.dashboard_heartbeat_worker)
+    assert "dashboard_heartbeat.json" in hb_src
+    assert "_PROJECT_ROOT" in hb_src
+
+    # Fresh NebulaBot instance loads all 7 Cogs cleanly via async setup_hook()
+    fresh_bot = bot_mod.NebulaBot(command_prefix="$", intents=discord.Intents.none(), help_command=None)
+    asyncio.run(fresh_bot.setup_hook())
+    assert expected_cogs == set(fresh_bot.cogs.keys())
+    assert len(fresh_bot.persistent_views) >= 5
 
 
 def test_ticket_transcript_uses_purple_theme_css(bot_mod):

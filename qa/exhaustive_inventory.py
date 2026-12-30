@@ -16,8 +16,16 @@ REPORT_DIR.mkdir(exist_ok=True)
 
 
 def build_master_inventory() -> dict:
-    src = BOT_PY.read_text(encoding="utf-8")
-    tree = ast.parse(src)
+    source_files = [
+        REPO_ROOT / "Nebula_manager.py",
+        REPO_ROOT / "bot.py",
+        REPO_ROOT / "database.py",
+        REPO_ROOT / "theme.py",
+        *sorted((REPO_ROOT / "cogs").glob("*.py")),
+    ]
+    source_files = [p for p in source_files if p.is_file()]
+    src = "\n".join(p.read_text(encoding="utf-8") for p in source_files)
+    trees = [ast.parse(p.read_text(encoding="utf-8")) for p in source_files]
     baseline = json.loads(BASELINE_JSON.read_text(encoding="utf-8"))
 
     commands = []
@@ -37,7 +45,8 @@ def build_master_inventory() -> dict:
     modals_count = 0
     timeout_handlers = 0
 
-    for node in tree.body:
+    for tree in trees:
+      for node in tree.body:
         if isinstance(node, ast.ClassDef):
             bases = [ast.unparse(b) for b in node.bases]
             is_view = any("View" in b for b in bases)
@@ -142,7 +151,12 @@ def build_master_inventory() -> dict:
     workers = [
         {"id": f"WRK-{i:03d}", "name": n.name, "lineno": n.lineno}
         for i, n in enumerate(
-            (n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name.endswith("_worker")),
+            (
+                n
+                for tree in trees
+                for n in ast.walk(tree)
+                if isinstance(n, ast.AsyncFunctionDef) and n.name.endswith("_worker")
+            ),
             1,
         )
     ]
