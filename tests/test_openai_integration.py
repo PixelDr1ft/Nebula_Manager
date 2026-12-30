@@ -107,46 +107,34 @@ def _make_ctx(bot_mod, *, is_owner=False, is_admin=False, interaction=False):
 
 
 def _make_api_exc(status_code: int, message: str, body: dict | None = None):
-    from openai import (
-        APIStatusError,
-        AuthenticationError,
-        BadRequestError,
-        InternalServerError,
-        NotFoundError,
-        PermissionDeniedError,
-        RateLimitError,
+    from google.genai.errors import APIError, ClientError, ServerError
+
+    payload = body or {"error": {"message": message}}
+    if 400 <= status_code < 500:
+        return ClientError(status_code, payload)
+    if 500 <= status_code < 600:
+        return ServerError(status_code, payload)
+    return APIError(status_code, payload)
+
+
+def _completion_response(content: str = "OK", function_calls=None):
+    return SimpleNamespace(
+        text=content,
+        function_calls=function_calls,
+        candidates=[SimpleNamespace(content=content)] if (content is not None or function_calls) else [],
     )
-
-    resp = MagicMock()
-    resp.status_code = status_code
-    resp.text = message
-    resp.headers = {}
-    resp.json.return_value = body or {"error": {"message": message}}
-    cls_map = {
-        400: BadRequestError,
-        401: AuthenticationError,
-        403: PermissionDeniedError,
-        404: NotFoundError,
-        429: RateLimitError,
-        500: InternalServerError,
-        503: InternalServerError,
-    }
-    exc_cls = cls_map.get(status_code, APIStatusError)
-    return exc_cls(message, response=resp, body=body or {"error": {"message": message}})
-
-
-def _completion_response(content: str = "OK", tool_calls=None):
-    msg = SimpleNamespace(content=content, tool_calls=tool_calls)
-    return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
 
 
 def test_gemini_sdk_and_base_url_compatibility(bot_mod):
-    import openai
+    from google import genai
 
-    assert hasattr(openai, "AsyncOpenAI")
-    assert bot_mod._normalize_ai_base_url("", using_gemini=False) == bot_mod.GEMINI_OPENAI_BASE_URL
-    assert bot_mod._normalize_ai_base_url("", using_gemini=True) == bot_mod.GEMINI_OPENAI_BASE_URL
-    assert bot_mod._normalize_ai_base_url("https://generativelanguage.googleapis.com", using_gemini=True) == bot_mod.GEMINI_OPENAI_BASE_URL
+    assert hasattr(genai, "Client")
+    assert bot_mod._normalize_ai_base_url("", using_gemini=False) == bot_mod.GEMINI_API_BASE_URL
+    assert bot_mod._normalize_ai_base_url("", using_gemini=True) == bot_mod.GEMINI_API_BASE_URL
+    assert (
+        bot_mod._normalize_ai_base_url("https://generativelanguage.googleapis.com/v1beta/openai/", using_gemini=True)
+        == bot_mod.GEMINI_API_BASE_URL
+    )
 
 
 def test_gemini_secret_redaction(bot_mod, monkeypatch):
@@ -179,7 +167,7 @@ def test_gemini_http_error_matrix(bot_mod, monkeypatch, status_code, body_msg, e
     monkeypatch.setattr(bot_mod, "_resolve_gemini_candidate_models", AsyncMock(return_value=[bot_mod.PREFERRED_GEMINI_MODEL]))
 
     fake_client = MagicMock()
-    fake_client.chat.completions.create = AsyncMock(side_effect=_make_api_exc(status_code, body_msg))
+    fake_client.models.generate_content = AsyncMock(side_effect=_make_api_exc(status_code, body_msg))
     monkeypatch.setattr(bot_mod, "_get_ai_client", lambda k, b: (fake_client, (k, b)))
 
     ctx = _make_ctx(bot_mod)
@@ -194,33 +182,31 @@ def test_gemini_http_400_param_adaptation(bot_mod, monkeypatch):
 
     seen_calls = []
 
-    async def fake_create(**kwargs):
-        seen_calls.append(dict(kwargs))
-        if "max_tokens" in kwargs:
-            raise _make_api_exc(400, "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead.")
-        if "temperature" in kwargs:
+    async def fake_generate_content(*, model, contents, config):
+        seen_calls.append({"model": model, "temperature": config.temperature, "tools": config.tools})
+        if config.tools is not None:
+            raise _make_api_exc(400, "Unsupported function calling tool parameter")
+        if config.temperature is not None:
             raise _make_api_exc(400, "Unsupported value: 'temperature'")
         return _completion_response("Adapted OK")
 
     fake_client = MagicMock()
-    fake_client.chat.completions.create = fake_create
+    fake_client.models.generate_content = fake_generate_content
     monkeypatch.setattr(bot_mod, "_get_ai_client", lambda k, b: (fake_client, (k, b)))
 
     ctx = _make_ctx(bot_mod)
-    reply = asyncio.run(bot_mod._run_ai_completion(ctx.guild, "hello", allow_tools=False))
+    reply = asyncio.run(bot_mod._run_ai_completion(ctx.guild, "please lock this channel", allow_tools=True, ctx=ctx))
     assert reply == "Adapted OK"
     assert len(seen_calls) == 3
 
 
 def test_gemini_timeout_and_empty_response(bot_mod, monkeypatch):
-    from openai import APITimeoutError
-
     monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyTestGeminiKey123456")
     monkeypatch.setattr(bot_mod.asyncio, "sleep", AsyncMock())
     monkeypatch.setattr(bot_mod, "_resolve_gemini_candidate_models", AsyncMock(return_value=[bot_mod.PREFERRED_GEMINI_MODEL]))
 
     fake_client = MagicMock()
-    fake_client.chat.completions.create = AsyncMock(side_effect=APITimeoutError(request=MagicMock()))
+    fake_client.models.generate_content = AsyncMock(side_effect=asyncio.TimeoutError())
     monkeypatch.setattr(bot_mod, "_get_ai_client", lambda k, b: (fake_client, (k, b)))
 
     ctx = _make_ctx(bot_mod)
@@ -228,7 +214,7 @@ def test_gemini_timeout_and_empty_response(bot_mod, monkeypatch):
         asyncio.run(bot_mod._run_ai_completion(ctx.guild, "hello", allow_tools=False))
     assert "timed out" in str(exc_info.value).casefold()
 
-    fake_client.chat.completions.create = AsyncMock(return_value=SimpleNamespace(choices=[]))
+    fake_client.models.generate_content = AsyncMock(return_value=SimpleNamespace(text=None, function_calls=None, candidates=[]))
     with pytest.raises(bot_mod.AIUserFacingError) as exc_info2:
         asyncio.run(bot_mod._run_ai_completion(ctx.guild, "hello", allow_tools=False))
     assert "did not return a response" in str(exc_info2.value).casefold()
@@ -315,9 +301,9 @@ def test_non_command_gemini_integrations(bot_mod, monkeypatch):
     assert not hasattr(bot_mod, "_send_ai_ticket_greeting")
     ctx = _make_ctx(bot_mod)
 
-    bad_call = SimpleNamespace(function=SimpleNamespace(arguments="{not-valid-json"))
+    bad_call = SimpleNamespace(name="discord_action", args="{not-valid-json")
     fake_client = MagicMock()
-    fake_client.chat.completions.create = AsyncMock(return_value=_completion_response("", tool_calls=[bad_call]))
+    fake_client.models.generate_content = AsyncMock(return_value=_completion_response("", function_calls=[bad_call]))
     monkeypatch.setattr(bot_mod, "_get_ai_client", lambda k, b: (fake_client, (k, b)))
     with pytest.raises(bot_mod.AIUserFacingError):
         asyncio.run(bot_mod._run_ai_completion(ctx.guild, "help me organize this", allow_tools=True, ctx=ctx))
@@ -353,8 +339,6 @@ def test_prefix_and_slash_hybrid_ai_commands_separately(bot_mod, monkeypatch):
 
 
 def test_gemini_missing_key_network_error_and_edge_inputs(bot_mod, monkeypatch):
-    from openai import APIConnectionError
-
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-should-not-be-used")
     ctx = _make_ctx(bot_mod)
@@ -368,12 +352,12 @@ def test_gemini_missing_key_network_error_and_edge_inputs(bot_mod, monkeypatch):
 
     monkeypatch.setattr(bot_mod.asyncio, "sleep", AsyncMock())
     fake_client = MagicMock()
-    fake_client.chat.completions.create = AsyncMock(side_effect=APIConnectionError(request=MagicMock()))
+    fake_client.models.generate_content = AsyncMock(side_effect=ConnectionError("Network down"))
     monkeypatch.setattr(bot_mod, "_get_ai_client", lambda k, b: (fake_client, (k, b)))
     with pytest.raises(bot_mod.AIUserFacingError):
         asyncio.run(bot_mod._run_ai_completion(ctx.guild, "hello", allow_tools=False))
 
-    fake_client.chat.completions.create = AsyncMock(return_value=_completion_response("X" * 7000))
+    fake_client.models.generate_content = AsyncMock(return_value=_completion_response("X" * 7000))
     long_reply = asyncio.run(bot_mod._run_ai_completion(ctx.guild, "long", allow_tools=False))
     assert len(long_reply) == 5500
 

@@ -3,15 +3,15 @@
 - **Source:** `Nebula_manager.py`
 - **Total Commands:** 253 (131 prefix, 98 hybrid, 24 slash)
 - **Event Handlers:** 6
-- **UI Views & Modals:** 40
+- **UI Views & Modals:** 42
 - **Background Tasks:** 10
-- **SQLite Tables:** 73
+- **SQLite Tables:** 74
 
 ## Events
 - `on_message` (line 1513)
-- `on_ready` (line 1857)
-- `on_command_error` (line 1935)
-- `on_guild_join` (line 2217)
+- `on_ready` (line 1903)
+- `on_command_error` (line 1981)
+- `on_guild_join` (line 2263)
 - `on_raw_reaction_add` (line 3777)
 - `on_raw_reaction_remove` (line 3805)
 
@@ -32,6 +32,8 @@
 - `HelpCommandSelectView` (discord.ui.View, line 628)
 - `LegacyEmbedPager` (discord.ui.View, line 743)
 - `HelpPager` (discord.ui.View, line 784)
+- `AIResponseLayoutView` (discord.ui.LayoutView, line 1736)
+- `TicketAISummaryLayoutView` (discord.ui.LayoutView, line 1875)
 - `UserInfoView` (discord.ui.View, line 33)
 - `AuditLogPagerView` (discord.ui.View, line 149)
 - `HealthRefreshView` (discord.ui.View, line 365)
@@ -49,35 +51,35 @@
 - `EditSnipePagerView` (discord.ui.View, line 908)
 - `RemindersView` (discord.ui.View, line 1019)
 - `ReactionCheckView` (discord.ui.View, line 1257)
-- `OrderStaffActionView` (discord.ui.View, line 90)
-- `OrderTransferSelectView` (discord.ui.View, line 321)
-- `OrderTransferDecisionView` (discord.ui.View, line 364)
-- `OrderDetailsModal` (discord.ui.Modal, line 420)
-- `OrderPanelView` (discord.ui.View, line 527)
-- `NebulaPublicOrderPanel` (discord.ui.View, line 623)
-- `OrderListPagerView` (discord.ui.View, line 656)
-- `MyOrdersPagerView` (discord.ui.View, line 775)
-- `OrderFollowupPingStaffView` (discord.ui.View, line 910)
-- `OrderFollowupView` (discord.ui.View, line 943)
-- `TicketRequestModal` (discord.ui.Modal, line 164)
-- `TicketPanelView` (discord.ui.View, line 262)
-- `ExchangeDirectionView` (discord.ui.View, line 277)
-- `MiddlemanTraderSelectView` (discord.ui.View, line 338)
-- `TicketAddMemberView` (discord.ui.View, line 602)
-- `TicketRenameModal` (discord.ui.Modal, line 607)
-- `TicketControlView` (discord.ui.View, line 634)
-- `TicketCloseCountdownView` (discord.ui.View, line 1142)
-- `TicketInactivityView` (discord.ui.View, line 1399)
+- `OrderStaffActionView` (discord.ui.LayoutView, line 109)
+- `OrderTransferSelectView` (discord.ui.View, line 463)
+- `OrderTransferDecisionView` (discord.ui.View, line 506)
+- `OrderDetailsModal` (discord.ui.Modal, line 569)
+- `OrderPanelView` (discord.ui.View, line 677)
+- `NebulaPublicOrderPanel` (discord.ui.View, line 773)
+- `OrderListPagerView` (discord.ui.View, line 806)
+- `MyOrdersPagerView` (discord.ui.View, line 925)
+- `OrderFollowupPingStaffView` (discord.ui.View, line 1060)
+- `OrderFollowupView` (discord.ui.View, line 1093)
+- `TicketRequestModal` (discord.ui.Modal, line 167)
+- `TicketPanelView` (discord.ui.View, line 265)
+- `ExchangeDirectionView` (discord.ui.View, line 280)
+- `MiddlemanTraderSelectView` (discord.ui.View, line 341)
+- `TicketAddMemberView` (discord.ui.View, line 603)
+- `TicketRenameModal` (discord.ui.Modal, line 608)
+- `TicketControlView` (discord.ui.LayoutView, line 638)
+- `TicketCloseCountdownView` (discord.ui.View, line 1193)
+- `TicketInactivityView` (discord.ui.View, line 1450)
 
 ## SQLite Tables
-`action_log_channels`, `active_polls`, `activity_config`, `activity_roles`, `activity_stats`, `afk_status`, `ai_disabled_targets`, `ai_settings`, `autoreactors`, `autoresets`, `autoresponders`, `blocked_terms`, `bot_log_channels`, `command_roles`, `command_usage_stats`, `custom_command_aliases`, `edited_message_cache`, `error_alert_config`, `giveaway_entries`, `giveaways`, `guild_settings`, `litecoin_addresses`, `lockdown_snapshots`, `locked_commands`, `mass_vacation_snapshots`, `moderator_action_stats`, `nebula_audit_events`, `number_guess_cooldowns`, `number_guess_daily`, `number_guess_games`, `number_guess_points`, `number_guess_scores`, `number_guess_wins`, `order_dm_preferences`, `order_feedback`, `order_ticket_staff`, `order_transfers`, `poll_votes`, `reaction_roles`, `reminders`, `restock_history`, `restock_role_settings`, `restock_settings`, `role_messages`, `shop_blacklist`, `shop_inventory`, `shop_orders`, `shop_payments`, `shop_promo_rules`, `sticky_messages`, `stupid_messages`, `suggestion_settings`, `tempbans`, `temporary_roles`, `ticket_activity`, `ticket_alert_history`, `ticket_banners`, `ticket_config`, `ticket_feedback`, `ticket_hold`, `ticket_kind_categories`, `ticket_ping_cooldowns`, `ticket_ping_roles`, `ticket_settings`, `ticket_staff_activity`, `ticket_staff_performance_events`, `ticket_staff_performance_settings`, `tickets`, `ttt_player_stats`, `ttt_settings`, `ultraimmune_roles`, `vacation_snapshots`, `welcome_preferences`
+`action_log_channels`, `active_polls`, `activity_config`, `activity_roles`, `activity_stats`, `afk_status`, `ai_chat_history`, `ai_disabled_targets`, `ai_settings`, `autoreactors`, `autoresets`, `autoresponders`, `blocked_terms`, `bot_log_channels`, `command_roles`, `command_usage_stats`, `custom_command_aliases`, `edited_message_cache`, `error_alert_config`, `giveaway_entries`, `giveaways`, `guild_settings`, `litecoin_addresses`, `lockdown_snapshots`, `locked_commands`, `mass_vacation_snapshots`, `moderator_action_stats`, `nebula_audit_events`, `number_guess_cooldowns`, `number_guess_daily`, `number_guess_games`, `number_guess_points`, `number_guess_scores`, `number_guess_wins`, `order_dm_preferences`, `order_feedback`, `order_ticket_staff`, `order_transfers`, `poll_votes`, `reaction_roles`, `reminders`, `restock_history`, `restock_role_settings`, `restock_settings`, `role_messages`, `shop_blacklist`, `shop_inventory`, `shop_orders`, `shop_payments`, `shop_promo_rules`, `sticky_messages`, `stupid_messages`, `suggestion_settings`, `tempbans`, `temporary_roles`, `ticket_activity`, `ticket_alert_history`, `ticket_banners`, `ticket_config`, `ticket_feedback`, `ticket_hold`, `ticket_kind_categories`, `ticket_ping_cooldowns`, `ticket_ping_roles`, `ticket_settings`, `ticket_staff_activity`, `ticket_staff_performance_events`, `ticket_staff_performance_settings`, `tickets`, `ttt_player_stats`, `ttt_settings`, `ultraimmune_roles`, `vacation_snapshots`, `welcome_preferences`
 
 ## Command Inventory (253)
 | Name | Type | Aliases | Params | Permission | Category |
 |---|---|---|---|---|---|
 | `addy` | hybrid | - | member | `use_application_commands` | 💰 Litecoin |
 | `afk` | hybrid | - | reason | `use_application_commands` | Uncategorized |
-| `ai` | hybrid | - | question | `use_application_commands` | 🎮 Games & Community |
+| `ai` | hybrid | - | question, image | `use_application_commands` | 🎮 Games & Community |
 | `aioff` | hybrid | - | target | `administrator` | ⚙️ Automation & Setup |
 | `aion` | hybrid | - | target | `administrator` | ⚙️ Automation & Setup |
 | `aistatus` | hybrid | - | - | `manage_guild` | ⚙️ Automation & Setup |

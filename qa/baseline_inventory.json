@@ -6,9 +6,9 @@
     "hybrid": 98,
     "slash": 24,
     "events": 6,
-    "ui_views_and_modals": 40,
+    "ui_views_and_modals": 42,
     "background_tasks": 10,
-    "sqlite_tables": 73
+    "sqlite_tables": 74
   },
   "commands": [
     {
@@ -43,12 +43,13 @@
       "type": "hybrid",
       "aliases": [],
       "params": [
-        "question"
+        "question",
+        "image"
       ],
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Ask the configured AI assistant a question.",
-      "lineno": 2335
+      "lineno": 2614
     },
     {
       "name": "aioff",
@@ -61,7 +62,7 @@
       "category": "\u2699\ufe0f Automation & Setup",
       "default_permission": "administrator",
       "description": "Main Owner: disable AI server-wide, or in a specific #channel / channel ID / category ID.",
-      "lineno": 2147
+      "lineno": 2422
     },
     {
       "name": "aion",
@@ -74,7 +75,7 @@
       "category": "\u2699\ufe0f Automation & Setup",
       "default_permission": "administrator",
       "description": "Main Owner: enable the AI assistant for the server or a specific channel/category.",
-      "lineno": 2066
+      "lineno": 2341
     },
     {
       "name": "aistatus",
@@ -85,7 +86,7 @@
       "category": "\u2699\ufe0f Automation & Setup",
       "default_permission": "manage_guild",
       "description": "Show the current AI assistant status, active model, and disabled channels/categories.",
-      "lineno": 2203
+      "lineno": 2478
     },
     {
       "name": "auditclear",
@@ -249,7 +250,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_channels",
       "description": "Cancel a ticket's pending closing countdown.",
-      "lineno": 2413
+      "lineno": 2467
     },
     {
       "name": "cancelreminder",
@@ -284,7 +285,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_channels",
       "description": "Start closing this ticket after a 5-second cancellation window.",
-      "lineno": 2394
+      "lineno": 2448
     },
     {
       "name": "cmndstats",
@@ -356,7 +357,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "Show a customer's shop profile and order summary.",
-      "lineno": 1685
+      "lineno": 1839
     },
     {
       "name": "demo",
@@ -405,7 +406,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_guild",
       "description": "Post a separate Crypto and INR exchange panel.",
-      "lineno": 2038
+      "lineno": 2092
     },
     {
       "name": "fill",
@@ -610,7 +611,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "use_application_commands",
       "description": "Post a Middleman ticket panel.",
-      "lineno": 2113
+      "lineno": 2167
     },
     {
       "name": "modstats",
@@ -656,7 +657,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "Show your shop order history.",
-      "lineno": 1519
+      "lineno": 1673
     },
     {
       "name": "nick",
@@ -694,7 +695,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "Open your private shop order panel.",
-      "lineno": 1351
+      "lineno": 1505
     },
     {
       "name": "orderdone",
@@ -707,7 +708,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_channels",
       "description": "Mark a shop order as completed and offer a follow-up ticket.",
-      "lineno": 1649
+      "lineno": 1803
     },
     {
       "name": "orderlist",
@@ -718,7 +719,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "List recent shop orders.",
-      "lineno": 1451
+      "lineno": 1605
     },
     {
       "name": "orderstats",
@@ -729,7 +730,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "Show shop order statistics.",
-      "lineno": 1492
+      "lineno": 1646
     },
     {
       "name": "orderstatus",
@@ -743,7 +744,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_channels",
       "description": "Update a shop order status.",
-      "lineno": 1466
+      "lineno": 1620
     },
     {
       "name": "panel",
@@ -754,7 +755,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "use_application_commands",
       "description": "Post the full Nebula Shop ticket panel.",
-      "lineno": 2029
+      "lineno": 2083
     },
     {
       "name": "panelbs",
@@ -765,7 +766,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "use_application_commands",
       "description": "Post a Buy and Sell ticket panel.",
-      "lineno": 2108
+      "lineno": 2162
     },
     {
       "name": "paymentadd",
@@ -782,7 +783,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_guild",
       "description": "Record a payment against an order.",
-      "lineno": 1571
+      "lineno": 1725
     },
     {
       "name": "ping",
@@ -886,7 +887,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_guild",
       "description": "Announce that a shop product is back in stock.",
-      "lineno": 1336
+      "lineno": 1490
     },
     {
       "name": "role",
@@ -1105,7 +1106,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "use_application_commands",
       "description": "Post a Support ticket panel.",
-      "lineno": 2118
+      "lineno": 2172
     },
     {
       "name": "sync",
@@ -1170,7 +1171,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "use_application_commands",
       "description": "Claim the current ticket.",
-      "lineno": 1626
+      "lineno": 1680
     },
     {
       "name": "ticketpanel",
@@ -1181,7 +1182,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_guild",
       "description": "Post the full Nebula Shop ticket panel.",
-      "lineno": 2034
+      "lineno": 2088
     },
     {
       "name": "ticketunclaim",
@@ -1192,7 +1193,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "use_application_commands",
       "description": "Release your claim on the current ticket.",
-      "lineno": 1649
+      "lineno": 1703
     },
     {
       "name": "transcript",
@@ -1205,7 +1206,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_channels",
       "description": "Generate readable HTML and TXT transcripts of this ticket without closing it.",
-      "lineno": 2433
+      "lineno": 2487
     },
     {
       "name": "unlock",
@@ -1339,7 +1340,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_channels",
       "description": "Add a member to the current ticket.",
-      "lineno": 2344
+      "lineno": 2398
     },
     {
       "name": "aireset",
@@ -1352,7 +1353,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Clear your recent AI chat memory in this channel.",
-      "lineno": 2325
+      "lineno": 2600
     },
     {
       "name": "alert",
@@ -1365,7 +1366,7 @@
       "category": "Uncategorized",
       "default_permission": "manage_channels",
       "description": "Remind the ticket creator in the ticket and by DM.",
-      "lineno": 1741
+      "lineno": 1795
     },
     {
       "name": "alertlog",
@@ -1376,7 +1377,7 @@
       "category": "\ud83d\udcca Logging & Analytics",
       "default_permission": "manage_channels",
       "description": "View reminder history for the current ticket.",
-      "lineno": 1804
+      "lineno": 1858
     },
     {
       "name": "alertstats",
@@ -1387,7 +1388,7 @@
       "category": "\ud83d\udcca Logging & Analytics",
       "default_permission": "manage_channels",
       "description": "Show reminder response statistics for the current ticket.",
-      "lineno": 1845
+      "lineno": 1899
     },
     {
       "name": "an",
@@ -1415,7 +1416,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "mention_everyone",
       "description": "Use AI to write and post an @everyone announcement.",
-      "lineno": 1746
+      "lineno": 2022
     },
     {
       "name": "auditai",
@@ -1428,7 +1429,7 @@
       "category": "\ud83d\udcca Logging & Analytics",
       "default_permission": "view_audit_log",
       "description": "Ask AI to summarize or analyze recent permanent audit history.",
-      "lineno": 1953
+      "lineno": 2229
     },
     {
       "name": "autoreact",
@@ -1493,7 +1494,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_guild",
       "description": "Add a customer to the shop blacklist.",
-      "lineno": 1532
+      "lineno": 1686
     },
     {
       "name": "blacklistcheck",
@@ -1506,7 +1507,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "Check whether a member is shop-blacklisted.",
-      "lineno": 1555
+      "lineno": 1709
     },
     {
       "name": "botconfig",
@@ -1591,7 +1592,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "Check your order DM preference.",
-      "lineno": 1417
+      "lineno": 1571
     },
     {
       "name": "embedai",
@@ -1604,7 +1605,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "manage_messages",
       "description": "Use AI to write and send a polished purple embed anonymously.",
-      "lineno": 1914
+      "lineno": 2190
     },
     {
       "name": "erroralert",
@@ -1615,7 +1616,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Show whether owner DM bug/error alerts are ON or OFF.",
-      "lineno": 2116
+      "lineno": 2162
     },
     {
       "name": "erroralertoff",
@@ -1626,7 +1627,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Turn OFF owner DM alerts for command bugs/errors.",
-      "lineno": 2138
+      "lineno": 2184
     },
     {
       "name": "erroralerton",
@@ -1637,7 +1638,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Turn ON owner DM alerts for command bugs/errors.",
-      "lineno": 2131
+      "lineno": 2177
     },
     {
       "name": "footertext",
@@ -1663,7 +1664,7 @@
       "category": "Uncategorized",
       "default_permission": "administrator",
       "description": "",
-      "lineno": 2360
+      "lineno": 2406
     },
     {
       "name": "forcestop",
@@ -1674,7 +1675,7 @@
       "category": "Uncategorized",
       "default_permission": "administrator",
       "description": "",
-      "lineno": 2350
+      "lineno": 2396
     },
     {
       "name": "guessdaily",
@@ -1718,7 +1719,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_channels",
       "description": "Place the current ticket on hold and get notified when the creator replies.",
-      "lineno": 1709
+      "lineno": 1763
     },
     {
       "name": "kick",
@@ -1745,7 +1746,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Owner only: make the bot leave a server by ID.",
-      "lineno": 2206
+      "lineno": 2252
     },
     {
       "name": "lockdown",
@@ -1833,7 +1834,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_channels",
       "description": "Cancel a shop order.",
-      "lineno": 1639
+      "lineno": 1793
     },
     {
       "name": "orderfeedback",
@@ -1846,7 +1847,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "View private order feedback; staff only.",
-      "lineno": 1437
+      "lineno": 1591
     },
     {
       "name": "orderinfo",
@@ -1859,7 +1860,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_channels",
       "description": "View a shop order's full details.",
-      "lineno": 1623
+      "lineno": 1777
     },
     {
       "name": "orderpanel",
@@ -1870,7 +1871,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_guild",
       "description": "Post the public customer order panel in this channel.",
-      "lineno": 1382
+      "lineno": 1536
     },
     {
       "name": "ordersearch",
@@ -1885,7 +1886,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "Search a customer\u2019s order history.",
-      "lineno": 1730
+      "lineno": 1884
     },
     {
       "name": "panelbanner",
@@ -1898,7 +1899,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "",
-      "lineno": 2521
+      "lineno": 2575
     },
     {
       "name": "panelcolour",
@@ -1911,7 +1912,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "",
-      "lineno": 2491
+      "lineno": 2545
     },
     {
       "name": "panelconfig",
@@ -1922,7 +1923,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "",
-      "lineno": 2503
+      "lineno": 2557
     },
     {
       "name": "paymenthistory",
@@ -1935,7 +1936,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_channels",
       "description": "Show payment records for an order.",
-      "lineno": 1595
+      "lineno": 1749
     },
     {
       "name": "paymentremove",
@@ -1949,7 +1950,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "Remove an incorrect payment record.",
-      "lineno": 1612
+      "lineno": 1766
     },
     {
       "name": "perm",
@@ -2052,7 +2053,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Use AI to turn rough notes into a live numbered poll.",
-      "lineno": 1815
+      "lineno": 2091
     },
     {
       "name": "prefix",
@@ -2130,7 +2131,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_channels",
       "description": "Remove a member from the current ticket.",
-      "lineno": 2356
+      "lineno": 2410
     },
     {
       "name": "resetnick",
@@ -2156,7 +2157,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_messages",
       "description": "Use AI to format rough notes into a restock announcement and post it.",
-      "lineno": 1867
+      "lineno": 2143
     },
     {
       "name": "restockchannel",
@@ -2169,7 +2170,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "Set the channel used for restock announcements.",
-      "lineno": 1306
+      "lineno": 1460
     },
     {
       "name": "restockrole",
@@ -2182,7 +2183,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "Set or disable the role pinged in restock announcements.",
-      "lineno": 1318
+      "lineno": 1472
     },
     {
       "name": "roleaccess",
@@ -2261,7 +2262,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "manage_messages",
       "description": "Use AI to write and send a polished message anonymously.",
-      "lineno": 1721
+      "lineno": 1997
     },
     {
       "name": "serverinvite",
@@ -2274,7 +2275,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Owner only: DM a temporary 1-use invite link for a server if permitted.",
-      "lineno": 2173
+      "lineno": 2219
     },
     {
       "name": "servers",
@@ -2287,7 +2288,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Owner only: list every server the bot is currently in.",
-      "lineno": 2147
+      "lineno": 2193
     },
     {
       "name": "setlogchannel",
@@ -2315,7 +2316,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "Set an order priority: $setorderpriority <order_id> <Urgent|High|Normal>.",
-      "lineno": 1424
+      "lineno": 1578
     },
     {
       "name": "shophealthai",
@@ -2326,7 +2327,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_guild",
       "description": "Generate an AI executive health report for Nebula Shop orders, tickets, and restocks.",
-      "lineno": 2250
+      "lineno": 2525
     },
     {
       "name": "slowmodeoff",
@@ -2419,7 +2420,7 @@
       "category": "\ud83d\udcca Logging & Analytics",
       "default_permission": "use_application_commands",
       "description": "Compare two ticket staff members: `$staffcompare @member1 @member2`.",
-      "lineno": 1995
+      "lineno": 2049
     },
     {
       "name": "staffhistory",
@@ -2432,7 +2433,7 @@
       "category": "\ud83d\udcca Logging & Analytics",
       "default_permission": "use_application_commands",
       "description": "Show recent ticket activity for a staff member: `$staffhistory @member`.",
-      "lineno": 2008
+      "lineno": 2062
     },
     {
       "name": "staffleaderboard",
@@ -2443,7 +2444,7 @@
       "category": "\ud83d\udcca Logging & Analytics",
       "default_permission": "use_application_commands",
       "description": "Show the staff performance leaderboard.",
-      "lineno": 1948
+      "lineno": 2002
     },
     {
       "name": "staffperformance",
@@ -2456,7 +2457,7 @@
       "category": "\ud83d\udcca Logging & Analytics",
       "default_permission": "use_application_commands",
       "description": "View staff performance or enable/disable tracking: `$staffperformance [on/off]`.",
-      "lineno": 1873
+      "lineno": 1927
     },
     {
       "name": "staffreport",
@@ -2469,7 +2470,7 @@
       "category": "\ud83d\udcca Logging & Analytics",
       "default_permission": "use_application_commands",
       "description": "Show staff performance for a period: `$staffreport weekly/monthly/all`.",
-      "lineno": 1970
+      "lineno": 2024
     },
     {
       "name": "staffstats",
@@ -2482,7 +2483,7 @@
       "category": "\ud83d\udcca Logging & Analytics",
       "default_permission": "use_application_commands",
       "description": "Show performance for a staff member: `$staffstats @member`.",
-      "lineno": 1930
+      "lineno": 1984
     },
     {
       "name": "startdmorder",
@@ -2493,7 +2494,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "Resume order-related DMs from Nebula Manager.",
-      "lineno": 1410
+      "lineno": 1564
     },
     {
       "name": "stopdmorder",
@@ -2504,7 +2505,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "use_application_commands",
       "description": "Stop all order-related DMs from Nebula Manager.",
-      "lineno": 1403
+      "lineno": 1557
     },
     {
       "name": "suggestai",
@@ -2517,7 +2518,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Use AI to format and structure your suggestion before posting it.",
-      "lineno": 1780
+      "lineno": 2056
     },
     {
       "name": "ticketai",
@@ -2532,7 +2533,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_channels",
       "description": "Generate an AI staff summary of the current open ticket without closing it.",
-      "lineno": 2003
+      "lineno": 2279
     },
     {
       "name": "ticketcategory",
@@ -2546,7 +2547,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_guild",
       "description": "Configure a category for one ticket type: $ticketcategory <buy|sell|middleman|support|order|exchange> <category ID|name|reset>",
-      "lineno": 2127
+      "lineno": 2181
     },
     {
       "name": "ticketclaimrole",
@@ -2559,7 +2560,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_guild",
       "description": "",
-      "lineno": 2312
+      "lineno": 2366
     },
     {
       "name": "ticketconfig",
@@ -2570,7 +2571,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "use_application_commands",
       "description": "Show the current ticket configuration.",
-      "lineno": 1579
+      "lineno": 1633
     },
     {
       "name": "ticketlimit",
@@ -2583,7 +2584,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_guild",
       "description": "Set the maximum number of open tickets per member.",
-      "lineno": 1679
+      "lineno": 1733
     },
     {
       "name": "ticketlimitoff",
@@ -2594,7 +2595,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_guild",
       "description": "Allow unlimited open tickets per member.",
-      "lineno": 1700
+      "lineno": 1754
     },
     {
       "name": "ticketlock",
@@ -2605,7 +2606,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_channels",
       "description": "",
-      "lineno": 2320
+      "lineno": 2374
     },
     {
       "name": "ticketlog",
@@ -2618,7 +2619,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_guild",
       "description": "Set the channel for HTML and TXT ticket transcripts.",
-      "lineno": 1669
+      "lineno": 1723
     },
     {
       "name": "ticketpingrole",
@@ -2631,7 +2632,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "use_application_commands",
       "description": "Manage ticket ping roles: $ticketpingrole <all|mm|support|buy|sell|order|exchange> <add|remove> @role",
-      "lineno": 2239
+      "lineno": 2293
     },
     {
       "name": "ticketrename",
@@ -2644,7 +2645,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_channels",
       "description": "Rename the current ticket channel.",
-      "lineno": 2332
+      "lineno": 2386
     },
     {
       "name": "ticketstats",
@@ -2655,7 +2656,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "use_application_commands",
       "description": "Show ticket activity for this server.",
-      "lineno": 1602
+      "lineno": 1656
     },
     {
       "name": "ticketviewrole",
@@ -2668,7 +2669,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_guild",
       "description": "",
-      "lineno": 2304
+      "lineno": 2358
     },
     {
       "name": "ticketwelcome",
@@ -2681,7 +2682,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "use_application_commands",
       "description": "",
-      "lineno": 2227
+      "lineno": 2281
     },
     {
       "name": "transfer",
@@ -2694,7 +2695,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_channels",
       "description": "",
-      "lineno": 2369
+      "lineno": 2423
     },
     {
       "name": "ttt",
@@ -2773,7 +2774,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_guild",
       "description": "Remove a customer from the shop blacklist.",
-      "lineno": 1546
+      "lineno": 1700
     },
     {
       "name": "undeafen",
@@ -3212,17 +3213,17 @@
     },
     {
       "name": "on_ready",
-      "lineno": 1857,
+      "lineno": 1903,
       "file": "bot.py"
     },
     {
       "name": "on_command_error",
-      "lineno": 1935,
+      "lineno": 1981,
       "file": "bot.py"
     },
     {
       "name": "on_guild_join",
-      "lineno": 2217,
+      "lineno": 2263,
       "file": "bot.py"
     },
     {
@@ -3276,6 +3277,22 @@
         "discord.ui.View"
       ],
       "lineno": 784,
+      "components": []
+    },
+    {
+      "class_name": "AIResponseLayoutView",
+      "bases": [
+        "discord.ui.LayoutView"
+      ],
+      "lineno": 1736,
+      "components": []
+    },
+    {
+      "class_name": "TicketAISummaryLayoutView",
+      "bases": [
+        "discord.ui.LayoutView"
+      ],
+      "lineno": 1875,
       "components": []
     },
     {
@@ -3600,9 +3617,9 @@
     {
       "class_name": "OrderStaffActionView",
       "bases": [
-        "discord.ui.View"
+        "discord.ui.LayoutView"
       ],
-      "lineno": 90,
+      "lineno": 109,
       "components": []
     },
     {
@@ -3610,7 +3627,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 321,
+      "lineno": 463,
       "components": []
     },
     {
@@ -3618,7 +3635,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 364,
+      "lineno": 506,
       "components": []
     },
     {
@@ -3626,7 +3643,7 @@
       "bases": [
         "discord.ui.Modal"
       ],
-      "lineno": 420,
+      "lineno": 569,
       "components": []
     },
     {
@@ -3634,7 +3651,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 527,
+      "lineno": 677,
       "components": [
         {
           "method": "place_order",
@@ -3647,7 +3664,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 623,
+      "lineno": 773,
       "components": [
         {
           "method": "place",
@@ -3668,7 +3685,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 656,
+      "lineno": 806,
       "components": [
         {
           "method": "status_select",
@@ -3697,7 +3714,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 775,
+      "lineno": 925,
       "components": [
         {
           "method": "status_select",
@@ -3726,7 +3743,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 910,
+      "lineno": 1060,
       "components": []
     },
     {
@@ -3734,7 +3751,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 943,
+      "lineno": 1093,
       "components": []
     },
     {
@@ -3742,7 +3759,7 @@
       "bases": [
         "discord.ui.Modal"
       ],
-      "lineno": 164,
+      "lineno": 167,
       "components": []
     },
     {
@@ -3750,7 +3767,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 262,
+      "lineno": 265,
       "components": []
     },
     {
@@ -3758,7 +3775,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 277,
+      "lineno": 280,
       "components": []
     },
     {
@@ -3766,7 +3783,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 338,
+      "lineno": 341,
       "components": []
     },
     {
@@ -3774,7 +3791,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 602,
+      "lineno": 603,
       "components": []
     },
     {
@@ -3782,52 +3799,23 @@
       "bases": [
         "discord.ui.Modal"
       ],
-      "lineno": 607,
+      "lineno": 608,
       "components": []
     },
     {
       "class_name": "TicketControlView",
       "bases": [
-        "discord.ui.View"
+        "discord.ui.LayoutView"
       ],
-      "lineno": 634,
-      "components": [
-        {
-          "method": "claim",
-          "decorator": "discord.ui.button"
-        },
-        {
-          "method": "ping_staff",
-          "decorator": "discord.ui.button"
-        },
-        {
-          "method": "add_member",
-          "decorator": "discord.ui.button"
-        },
-        {
-          "method": "rename",
-          "decorator": "discord.ui.button"
-        },
-        {
-          "method": "summary",
-          "decorator": "discord.ui.button"
-        },
-        {
-          "method": "lock_toggle",
-          "decorator": "discord.ui.button"
-        },
-        {
-          "method": "close",
-          "decorator": "discord.ui.button"
-        }
-      ]
+      "lineno": 638,
+      "components": []
     },
     {
       "class_name": "TicketCloseCountdownView",
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 1142,
+      "lineno": 1193,
       "components": [
         {
           "method": "cancel_button",
@@ -3840,7 +3828,7 @@
       "bases": [
         "discord.ui.View"
       ],
-      "lineno": 1399,
+      "lineno": 1450,
       "components": []
     }
   ],
@@ -3863,6 +3851,7 @@
     "activity_roles",
     "activity_stats",
     "afk_status",
+    "ai_chat_history",
     "ai_disabled_targets",
     "ai_settings",
     "autoreactors",

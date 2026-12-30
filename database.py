@@ -9,6 +9,7 @@ import threading
 import time
 from typing import Any, Callable, Optional
 
+import aiosqlite
 from theme import THEME_PANEL_DEFAULT_HEX
 
 # Anchor default persistence to the project root (the directory containing database.py,
@@ -37,6 +38,7 @@ def open_connection(db_path: Optional[str] = None) -> sqlite3.Connection:
     target = os.path.abspath(db_path) if db_path else resolve_db_path()
     conn = sqlite3.connect(target, check_same_thread=False, timeout=30.0)
     try:
+        conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA busy_timeout=5000")
     except sqlite3.Error:
         pass
@@ -50,7 +52,7 @@ def _ensure_column(conn: sqlite3.Connection, table: str, column: str, declaratio
 
 
 def init_database(conn: sqlite3.Connection) -> None:
-    """Initialize all 73 Nebula Manager SQLite tables, indexes, and safe schema migrations."""
+    """Initialize all 74 Nebula Manager SQLite tables, indexes, and safe schema migrations."""
     with _DB_LOCK:
         conn.execute("""CREATE TABLE IF NOT EXISTS active_polls (
           message_id INTEGER PRIMARY KEY,
@@ -504,6 +506,20 @@ def init_database(conn: sqlite3.Connection) -> None:
           guild_id INTEGER PRIMARY KEY,
           enabled INTEGER NOT NULL DEFAULT 1
         )""")
+        # Persistent per-(channel, user) AI rolling conversation history (aiosqlite).
+        conn.execute("""CREATE TABLE IF NOT EXISTS ai_chat_history (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          guild_id INTEGER,
+          channel_id INTEGER NOT NULL,
+          user_id INTEGER NOT NULL,
+          role TEXT NOT NULL,
+          content TEXT NOT NULL,
+          created_at REAL NOT NULL
+        )""")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ai_chat_history_lookup "
+            "ON ai_chat_history(channel_id, user_id, id DESC)"
+        )
         conn.commit()
 
 
@@ -561,6 +577,123 @@ async def db_fetchall(sql: str, params: tuple[Any, ...] = ()) -> list[Any]:
 
 async def db_commit() -> None:
     await db_run(lambda conn: conn.commit())
+
+
+# -------------------- Async aiosqlite AI chat history --------------------
+
+AI_CHAT_HISTORY_MAX_TURNS = 10
+
+
+async def _open_ai_history_db(target_path: str) -> aiosqlite.Connection:
+    conn = await aiosqlite.connect(target_path, timeout=30.0)
+    await conn.execute("PRAGMA journal_mode=WAL;")
+    await conn.execute("PRAGMA busy_timeout=5000;")
+    await conn.execute("""CREATE TABLE IF NOT EXISTS ai_chat_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      guild_id INTEGER,
+      channel_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at REAL NOT NULL
+    )""")
+    await conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_ai_chat_history_lookup "
+        "ON ai_chat_history(channel_id, user_id, id DESC)"
+    )
+    return conn
+
+
+async def get_ai_chat_history(
+    channel_id: Optional[int],
+    user_id: Optional[int],
+    limit_turns: int = AI_CHAT_HISTORY_MAX_TURNS,
+) -> list[dict[str, str]]:
+    """Return up to the last `limit_turns` user/model turns chronologically from aiosqlite."""
+    if not channel_id or not user_id or limit_turns <= 0:
+        return []
+    ensure_database_ready()
+    max_rows = int(limit_turns) * 2
+    async with aiosqlite.connect(DB_PATH, timeout=30.0) as conn:
+        await conn.execute("PRAGMA busy_timeout=5000;")
+        try:
+            async with conn.execute(
+                "SELECT role, content FROM ai_chat_history "
+                "WHERE channel_id=? AND user_id=? ORDER BY id DESC LIMIT ?",
+                (int(channel_id), int(user_id), max_rows),
+            ) as cursor:
+                rows = await cursor.fetchall()
+        except sqlite3.OperationalError:
+            return []
+    rows.reverse()
+    out: list[dict[str, str]] = []
+    for role, content in rows:
+        norm_role = "model" if str(role).casefold() in {"model", "assistant"} else "user"
+        text = str(content or "").strip()
+        if text:
+            out.append({"role": norm_role, "content": text})
+    return out
+
+
+async def append_ai_chat_turn(
+    guild_id: Optional[int],
+    channel_id: Optional[int],
+    user_id: Optional[int],
+    user_content: str,
+    assistant_content: str,
+    max_turns: int = AI_CHAT_HISTORY_MAX_TURNS,
+) -> None:
+    """Persist one (user, model) turn and retain only the latest `max_turns` turns."""
+    if not channel_id or not user_id:
+        return
+    u_text = str(user_content or "").strip()[:1200]
+    a_text = str(assistant_content or "").strip()[:2000]
+    if not u_text and not a_text:
+        return
+    ensure_database_ready()
+    now = time.time()
+    keep_rows = max(2, int(max_turns) * 2)
+    conn = await _open_ai_history_db(DB_PATH)
+    try:
+        if u_text:
+            await conn.execute(
+                "INSERT INTO ai_chat_history (guild_id, channel_id, user_id, role, content, created_at) "
+                "VALUES (?, ?, ?, 'user', ?, ?)",
+                (int(guild_id) if guild_id is not None else None, int(channel_id), int(user_id), u_text, now),
+            )
+        if a_text:
+            await conn.execute(
+                "INSERT INTO ai_chat_history (guild_id, channel_id, user_id, role, content, created_at) "
+                "VALUES (?, ?, ?, 'model', ?, ?)",
+                (int(guild_id) if guild_id is not None else None, int(channel_id), int(user_id), a_text, now + 0.0001),
+            )
+        await conn.execute(
+            "DELETE FROM ai_chat_history WHERE channel_id=? AND user_id=? AND id NOT IN ("
+            "  SELECT id FROM ai_chat_history WHERE channel_id=? AND user_id=? ORDER BY id DESC LIMIT ?"
+            ")",
+            (int(channel_id), int(user_id), int(channel_id), int(user_id), keep_rows),
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+async def clear_ai_chat_history(channel_id: Optional[int], user_id: Optional[int]) -> int:
+    """Clear stored AI chat history for one (channel_id, user_id) pair via aiosqlite."""
+    if not channel_id or not user_id:
+        return 0
+    ensure_database_ready()
+    conn = await _open_ai_history_db(DB_PATH)
+    try:
+        cursor = await conn.execute(
+            "DELETE FROM ai_chat_history WHERE channel_id=? AND user_id=?",
+            (int(channel_id), int(user_id)),
+        )
+        deleted = int(cursor.rowcount or 0)
+        await conn.commit()
+        return deleted
+    finally:
+        await conn.close()
 
 
 # -------------------- Shared database queries --------------------

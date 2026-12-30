@@ -175,9 +175,9 @@ def test_no_hardcoded_secrets_in_repository():
 
 
 def test_bot_gemini_model_is_current(bot_mod):
-    assert bot_mod.GEMINI_OPENAI_BASE_URL == "https://generativelanguage.googleapis.com/v1beta/openai/"
+    assert bot_mod.GEMINI_API_BASE_URL == "https://generativelanguage.googleapis.com/"
     assert bot_mod.PREFERRED_GEMINI_MODEL == "gemini-3.5-flash-lite", (
-        f"Nebula_manager.py:10511 PREFERRED_GEMINI_MODEL={bot_mod.PREFERRED_GEMINI_MODEL!r} "
+        f"cogs/ai_assistant.py PREFERRED_GEMINI_MODEL={bot_mod.PREFERRED_GEMINI_MODEL!r} "
         "(expected 'gemini-3.5-flash-lite')"
     )
 
@@ -279,7 +279,7 @@ def test_repeated_execution_and_timeout_configs(bot_mod):
 def test_gemini_discovery_http400_fallback_and_key_redaction(bot_mod):
     """Verify non-key HTTP 400 on models.list falls back to configured model, API_KEY_INVALID fails clearly, and secrets are redacted."""
     from unittest.mock import AsyncMock, MagicMock
-    from openai import BadRequestError
+    from google.genai.errors import ClientError
 
     # 1. Secret redaction check
     sanitized = bot_mod._sanitize_ai_error_text("Error with AIzaFakeSecretKey1234567890abcd and sk-FakeKey1234567890abcd")
@@ -287,34 +287,25 @@ def test_gemini_discovery_http400_fallback_and_key_redaction(bot_mod):
     assert "sk-FakeKey" not in sanitized
 
     # 2. Non-key HTTP 400 on models.list -> falls back cleanly
-    resp_400 = MagicMock()
-    resp_400.status_code = 400
-    resp_400.headers = {}
-    resp_400.request = MagicMock()
     fake_client = MagicMock()
     fake_client.models.list = AsyncMock(
-        side_effect=BadRequestError("Bad Request", response=resp_400, body={"error": {"message": "Unsupported model list parameter"}})
+        side_effect=ClientError(400, {"error": {"message": "Unsupported model list parameter"}})
     )
     bot_mod._ai_available_models.clear()
     candidates = asyncio.run(
         bot_mod._resolve_gemini_candidate_models(
             fake_client,
-            ("k1", bot_mod.GEMINI_OPENAI_BASE_URL),
-            bot_mod.GEMINI_OPENAI_BASE_URL,
+            ("k1", bot_mod.GEMINI_API_BASE_URL),
+            bot_mod.GEMINI_API_BASE_URL,
         )
     )
     assert candidates[0] == "gemini-3.5-flash-lite"
 
     # 3. API_KEY_INVALID HTTP 400 -> raises clear AIUserFacingError
-    resp_bad_key = MagicMock()
-    resp_bad_key.status_code = 400
-    resp_bad_key.headers = {}
-    resp_bad_key.request = MagicMock()
     fake_client.models.list = AsyncMock(
-        side_effect=BadRequestError(
-            "API_KEY_INVALID",
-            response=resp_bad_key,
-            body={"error": {"status": "INVALID_ARGUMENT", "message": "API key not valid. Please pass a valid API key."}},
+        side_effect=ClientError(
+            400,
+            {"error": {"status": "INVALID_ARGUMENT", "message": "API key not valid. Please pass a valid API key."}},
         )
     )
     bot_mod._ai_available_models.clear()
@@ -322,8 +313,8 @@ def test_gemini_discovery_http400_fallback_and_key_redaction(bot_mod):
         asyncio.run(
             bot_mod._resolve_gemini_candidate_models(
                 fake_client,
-                ("k2", bot_mod.GEMINI_OPENAI_BASE_URL),
-                bot_mod.GEMINI_OPENAI_BASE_URL,
+                ("k2", bot_mod.GEMINI_API_BASE_URL),
+                bot_mod.GEMINI_API_BASE_URL,
             )
         )
     assert "rejected as invalid" in str(exc_info.value)
@@ -332,17 +323,16 @@ def test_gemini_discovery_http400_fallback_and_key_redaction(bot_mod):
 def test_gemini_timeout_and_malformed_response_handling(bot_mod):
     """Verify timeouts raise AIUserFacingError cleanly without exposing secrets."""
     from unittest.mock import AsyncMock, MagicMock
-    from openai import APITimeoutError
 
     fake_client = MagicMock()
-    fake_client.models.list = AsyncMock(side_effect=APITimeoutError(request=MagicMock()))
+    fake_client.models.list = AsyncMock(side_effect=asyncio.TimeoutError())
     bot_mod._ai_available_models.clear()
     with pytest.raises(bot_mod.AIUserFacingError) as exc_info:
         asyncio.run(
             bot_mod._fetch_available_gemini_models(
                 fake_client,
-                ("k_timeout", bot_mod.GEMINI_OPENAI_BASE_URL),
-                bot_mod.GEMINI_OPENAI_BASE_URL,
+                ("k_timeout", bot_mod.GEMINI_API_BASE_URL),
+                bot_mod.GEMINI_API_BASE_URL,
             )
         )
     assert "Timed out" in str(exc_info.value)

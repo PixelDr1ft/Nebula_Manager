@@ -87,42 +87,133 @@ def make_shop_order_embed(customer_id, item, budget, order_id, claimed_by=None, 
   embed.set_footer(text=f"Nebula Shop • Order #{order_id}")
   return embed
 
-class OrderStaffActionView(discord.ui.View):
-  """Order controls change with ownership: claim first, then complete/unclaim/transfer."""
-  def __init__(self, claimed_by=None, status="Pending"):
+NEBULA_ORDER_ACCENT_INT = int(NEBULA_THEME["accent_primary"].lstrip("#"), 16)
+
+_ORDER_STATUS_ACCENTS = {
+  "Pending": NEBULA_ORDER_ACCENT_INT,
+  "Claimed": int(NEBULA_THEME["warning"].lstrip("#"), 16),
+  "Delivered": int(NEBULA_THEME["success"].lstrip("#"), 16),
+  "Completed": int(NEBULA_THEME["success"].lstrip("#"), 16),
+  "Cancelled": int(NEBULA_THEME["danger"].lstrip("#"), 16),
+}
+
+_ORDER_STATUS_LABELS = {
+  "Pending": "🟣 Pending",
+  "Claimed": "🟠 Claimed",
+  "Delivered": "🚚 Delivered",
+  "Completed": "🟢 Completed",
+  "Cancelled": "🔴 Cancelled",
+}
+
+
+class OrderStaffActionView(discord.ui.LayoutView):
+  """Components V2 Order Request card with ownership-aware persistent staff controls."""
+
+  def __init__(
+    self,
+    claimed_by=None,
+    status="Pending",
+    *,
+    customer_id=None,
+    item=None,
+    budget=None,
+    order_id=None,
+    ping_role_id=None,
+    include_actions: bool = True,
+  ):
     super().__init__(timeout=None)
     self.claimed_by = claimed_by
     self.status = status
-    if claimed_by:
-      complete = discord.ui.Button(label="Complete", style=discord.ButtonStyle.success,
-                                   emoji="✅", custom_id="nebula_order_staff_complete")
-      complete.callback = self.complete
-      self.add_item(complete)
-      delivered = discord.ui.Button(label="Mark Delivered", style=discord.ButtonStyle.success,
-                                    emoji="🚚", custom_id="nebula_order_staff_delivered")
-      delivered.callback = self.mark_delivered
-      self.add_item(delivered)
-      pending = discord.ui.Button(label="Pending", style=discord.ButtonStyle.secondary,
-                                  emoji="⏳", custom_id="nebula_order_staff_pending")
-      pending.callback = self.mark_pending
-      self.add_item(pending)
-      unclaim = discord.ui.Button(label="Unclaim", style=discord.ButtonStyle.secondary,
-                                  emoji="↩️", custom_id="nebula_order_staff_unclaim")
-      unclaim.callback = self.unclaim
-      self.add_item(unclaim)
-      transfer = discord.ui.Button(label="Transfer", style=discord.ButtonStyle.primary,
-                                   emoji="🔄", custom_id="nebula_order_staff_transfer")
-      transfer.callback = self.transfer
-      self.add_item(transfer)
-    else:
-      claim = discord.ui.Button(label="Claim", style=discord.ButtonStyle.primary,
-                                emoji="🙋", custom_id="nebula_order_staff_claim")
-      claim.callback = self.claim
-      self.add_item(claim)
-    cancel = discord.ui.Button(label="Cancel", style=discord.ButtonStyle.danger,
-                               emoji="✖️", custom_id="nebula_order_staff_cancel")
-    cancel.callback = self.cancel
-    self.add_item(cancel)
+    self.order_id = order_id
+
+    if ping_role_id:
+      self.add_item(discord.ui.TextDisplay(f"<@&{int(ping_role_id)}>"))
+
+    has_card_data = any(val is not None for val in (customer_id, item, budget, order_id))
+    accent_int = _ORDER_STATUS_ACCENTS.get(status, NEBULA_ORDER_ACCENT_INT)
+    children: list[discord.ui.Item] = []
+
+    if has_card_data:
+      order_id_text = f"`#ORD-{int(order_id):04d}`" if order_id is not None else "`#ORD-Pending`"
+      claimed_text = f"<@{claimed_by}>" if claimed_by else "Unclaimed"
+      customer_text = f"<@{customer_id}>" if customer_id is not None else "Unknown"
+      item_text = str(item or "Not provided")[:350]
+      budget_text = str(budget or "Not provided")[:250]
+      status_text = _ORDER_STATUS_LABELS.get(status, str(status))
+      footer_label = f"Nebula Shop • Order #{int(order_id)}" if order_id is not None else "Nebula Shop • Order Request"
+      body = (
+        f"👤 **Customer:** {customer_text}\n"
+        f"📦 **Item:** {item_text}\n"
+        f"💰 **Budget:** {budget_text}\n"
+        f"🆔 **Order ID:** {order_id_text}\n"
+        f"🙋 **Claimed By:** {claimed_text}\n"
+        f"⚠️ **Status:** {status_text}"
+      )
+      children.append(discord.ui.TextDisplay("## 🛒 Order Request\nA new order has been received."))
+      children.append(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
+      children.append(discord.ui.TextDisplay(body[:3200]))
+      children.append(discord.ui.TextDisplay(f"-# {footer_label}"))
+
+    show_buttons = bool(include_actions and status not in {"Completed", "Cancelled"})
+    if show_buttons:
+      if children:
+        children.append(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
+      cancel = discord.ui.Button(
+        label="Cancel",
+        style=discord.ButtonStyle.danger,
+        emoji="✖️",
+        custom_id="nebula_order_staff_cancel",
+      )
+      cancel.callback = self.cancel
+      if claimed_by:
+        complete = discord.ui.Button(
+          label="Complete",
+          style=discord.ButtonStyle.success,
+          emoji="✅",
+          custom_id="nebula_order_staff_complete",
+        )
+        complete.callback = self.complete
+        delivered = discord.ui.Button(
+          label="Mark Delivered",
+          style=discord.ButtonStyle.success,
+          emoji="🚚",
+          custom_id="nebula_order_staff_delivered",
+        )
+        delivered.callback = self.mark_delivered
+        pending = discord.ui.Button(
+          label="Pending",
+          style=discord.ButtonStyle.secondary,
+          emoji="⏳",
+          custom_id="nebula_order_staff_pending",
+        )
+        pending.callback = self.mark_pending
+        unclaim = discord.ui.Button(
+          label="Unclaim",
+          style=discord.ButtonStyle.secondary,
+          emoji="↩️",
+          custom_id="nebula_order_staff_unclaim",
+        )
+        unclaim.callback = self.unclaim
+        transfer = discord.ui.Button(
+          label="Transfer",
+          style=discord.ButtonStyle.primary,
+          emoji="🔄",
+          custom_id="nebula_order_staff_transfer",
+        )
+        transfer.callback = self.transfer
+        children.append(discord.ui.ActionRow(complete, delivered, pending, unclaim, transfer))
+        children.append(discord.ui.ActionRow(cancel))
+      else:
+        claim = discord.ui.Button(
+          label="Claim",
+          style=discord.ButtonStyle.primary,
+          emoji="🙋",
+          custom_id="nebula_order_staff_claim",
+        )
+        claim.callback = self.claim
+        children.append(discord.ui.ActionRow(claim, cancel))
+
+    self.add_item(discord.ui.Container(*children, accent_colour=accent_int))
 
   async def _order(self, interaction):
     if interaction.guild is None or interaction.message is None:
@@ -149,9 +240,16 @@ class OrderStaffActionView(discord.ui.View):
     if not row:
       return
     order_id, customer_id, item, budget = row
-    embed = make_shop_order_embed(customer_id, item, budget, order_id, claimed_by, status)
-    view = OrderStaffActionView(claimed_by=claimed_by, status=status) if status not in {"Completed", "Cancelled"} else None
-    await interaction.message.edit(embed=embed, view=view)
+    view = OrderStaffActionView(
+      claimed_by=claimed_by,
+      status=status,
+      customer_id=customer_id,
+      item=item,
+      budget=budget,
+      order_id=order_id,
+      include_actions=status not in {"Completed", "Cancelled"},
+    )
+    await interaction.message.edit(view=view, allowed_mentions=discord.AllowedMentions.none())
 
   async def claim(self, interaction):
     row = await self._order(interaction)
@@ -171,8 +269,15 @@ class OrderStaffActionView(discord.ui.View):
       return await interaction.response.send_message("Another staff member just claimed this order. Refresh and try again.", ephemeral=True)
     database.db.commit()
     await interaction.response.defer(ephemeral=True)
-    claimed_embed = make_shop_order_embed(customer_id, item, budget, order_id, interaction.user.id, "Claimed")
-    await interaction.message.edit(embed=claimed_embed, view=OrderStaffActionView(interaction.user.id, "Claimed"))
+    claimed_view = OrderStaffActionView(
+      claimed_by=interaction.user.id,
+      status="Claimed",
+      customer_id=customer_id,
+      item=item,
+      budget=budget,
+      order_id=order_id,
+    )
+    await interaction.message.edit(view=claimed_view, allowed_mentions=discord.AllowedMentions.none())
     customer = interaction.guild.get_member(customer_id)
     if customer is None:
       try: customer = await interaction.guild.fetch_member(customer_id)
@@ -204,8 +309,15 @@ class OrderStaffActionView(discord.ui.View):
     database.db.commit()
     await interaction.response.defer(ephemeral=True)
     await interaction.message.edit(
-      embed=make_shop_order_embed(customer_id, item, budget, order_id, None, "Pending"),
-      view=OrderStaffActionView(None, "Pending")
+      view=OrderStaffActionView(
+        None,
+        "Pending",
+        customer_id=customer_id,
+        item=item,
+        budget=budget,
+        order_id=order_id,
+      ),
+      allowed_mentions=discord.AllowedMentions.none(),
     )
     await notify_order_customer(
       interaction.guild, customer_id, order_id,
@@ -247,8 +359,16 @@ class OrderStaffActionView(discord.ui.View):
                (interaction.user.id, order_id, interaction.guild.id))
     database.db.commit()
     try:
-      e = make_shop_order_embed(customer_id, item, budget, order_id, interaction.user.id, "Completed")
-      await interaction.message.edit(embed=e, view=None)
+      completed_view = OrderStaffActionView(
+        interaction.user.id,
+        "Completed",
+        customer_id=customer_id,
+        item=item,
+        budget=budget,
+        order_id=order_id,
+        include_actions=False,
+      )
+      await interaction.message.edit(view=completed_view, allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException:
       pass
 
@@ -264,8 +384,15 @@ class OrderStaffActionView(discord.ui.View):
     database.db.commit()
     await interaction.response.defer(ephemeral=True)
     await interaction.message.edit(
-      embed=make_shop_order_embed(customer_id, item, budget, order_id, claimed_by, "Delivered"),
-      view=OrderStaffActionView(claimed_by=claimed_by, status="Delivered"),
+      view=OrderStaffActionView(
+        claimed_by=claimed_by,
+        status="Delivered",
+        customer_id=customer_id,
+        item=item,
+        budget=budget,
+        order_id=order_id,
+      ),
+      allowed_mentions=discord.AllowedMentions.none(),
     )
     await notify_order_customer(
       interaction.guild, customer_id, order_id,
@@ -286,8 +413,15 @@ class OrderStaffActionView(discord.ui.View):
     database.db.commit()
     await interaction.response.defer(ephemeral=True)
     await interaction.message.edit(
-      embed=make_shop_order_embed(customer_id, item, budget, order_id, claimed_by, "Pending"),
-      view=OrderStaffActionView(claimed_by=claimed_by, status="Pending"),
+      view=OrderStaffActionView(
+        claimed_by=claimed_by,
+        status="Pending",
+        customer_id=customer_id,
+        item=item,
+        budget=budget,
+        order_id=order_id,
+      ),
+      allowed_mentions=discord.AllowedMentions.none(),
     )
     await notify_order_customer(
       interaction.guild, customer_id, order_id,
@@ -307,9 +441,17 @@ class OrderStaffActionView(discord.ui.View):
     database.db.execute("UPDATE shop_orders SET status='Cancelled',pending_transfer_to=NULL WHERE id=? AND guild_id=?", (order_id, interaction.guild.id))
     database.db.commit()
     await interaction.response.defer(ephemeral=True)
-    e = make_shop_order_embed(customer_id, item, budget, order_id, claimed_by, "Cancelled")
+    cancelled_view = OrderStaffActionView(
+      claimed_by,
+      "Cancelled",
+      customer_id=customer_id,
+      item=item,
+      budget=budget,
+      order_id=order_id,
+      include_actions=False,
+    )
     try:
-      await interaction.message.edit(embed=e, view=None)
+      await interaction.message.edit(view=cancelled_view, allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException:
       pass
     customer = interaction.guild.get_member(customer_id)
@@ -392,8 +534,15 @@ class OrderTransferDecisionView(discord.ui.View):
           details = database.db.execute("SELECT item,budget FROM shop_orders WHERE id=?", (self.order_id,)).fetchone()
           if details:
             item, budget = details
-            embed = make_shop_order_embed(customer_id, item, budget, self.order_id, self.target_id, "Claimed")
-            await msg.edit(embed=embed, view=OrderStaffActionView(self.target_id, "Claimed"))
+            transferred_view = OrderStaffActionView(
+              self.target_id,
+              "Claimed",
+              customer_id=customer_id,
+              item=item,
+              budget=budget,
+              order_id=self.order_id,
+            )
+            await msg.edit(view=transferred_view, allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException: pass
       customer = guild.get_member(customer_id) if guild else None
       if customer:
@@ -481,25 +630,19 @@ class OrderDetailsModal(discord.ui.Modal, title="Place Your Order"):
         ephemeral=True
       )
 
-    embed = discord.Embed(
-      title="🛒 Order Request",
-      description="A new order has been received.",
-      colour=_theme_colour("accent_primary"),
-      timestamp=discord.utils.utcnow()
+    initial_view = OrderStaffActionView(
+      None,
+      "Pending",
+      customer_id=interaction.user.id,
+      item=self.item.value,
+      budget=self.budget.value,
+      order_id=None,
+      ping_role_id=ORDER_STAFF_ROLE_ID,
     )
-    embed.add_field(name="👤 Customer", value=interaction.user.mention, inline=True)
-    embed.add_field(name="📦 Item", value=self.item.value[:250], inline=True)
-    embed.add_field(name="💰 Budget", value=self.budget.value[:250], inline=True)
-    embed.add_field(name="🆔 Order ID", value="`#ORD-Pending`", inline=True)
-    embed.add_field(name="🙋 Claimed By", value="Unclaimed", inline=True)
-    embed.add_field(name="⚠️ Status", value="🟣 Pending", inline=True)
-    embed.set_footer(text="Nebula Shop • Order Request")
     await interaction.response.defer(ephemeral=True)
     try:
       order_message = await channel.send(
-        content=f"<@&{ORDER_STAFF_ROLE_ID}>",
-        embed=embed,
-        view=OrderStaffActionView(),
+        view=initial_view,
         allowed_mentions=discord.AllowedMentions(roles=True, users=False, everyone=False)
       )
       cur = database.db.execute(
@@ -515,8 +658,15 @@ class OrderDetailsModal(discord.ui.Modal, title="Place Your Order"):
         ephemeral=True
       )
     try:
-      embed = make_shop_order_embed(interaction.user.id, self.item.value, self.budget.value, order_id, None, "Pending")
-      await order_message.edit(embed=embed, view=OrderStaffActionView(None, "Pending"))
+      final_view = OrderStaffActionView(
+        None,
+        "Pending",
+        customer_id=interaction.user.id,
+        item=self.item.value,
+        budget=self.budget.value,
+        order_id=order_id,
+      )
+      await order_message.edit(view=final_view, allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException:
       pass
     await interaction.followup.send(
@@ -1162,30 +1312,34 @@ class OrderFollowupView(discord.ui.View):
     ).fetchone()
     order_budget = order_details[0] if order_details else "Not provided"
     try:
-      ticket_colour = discord.Colour(int(database.ticket_settings(guild_id)[5], 16))
+      ticket_colour_int = int(database.ticket_settings(guild_id)[5], 16)
     except (TypeError, ValueError):
-      ticket_colour = _theme_colour("accent_primary")
+      ticket_colour_int = NEBULA_ORDER_ACCENT_INT
     followup_created = int(time.time())
-    order_welcome = discord.Embed(
+    order_fields = [
+      ("👤 Customer", member.mention),
+      ("📋 Request", (item or "Not provided")[:250]),
+      ("🕒 Created", f"<t:{followup_created}:R>"),
+    ]
+    if order_budget:
+      order_fields.append(("💰 Budget", str(order_budget)[:1024]))
+    order_fields.append(("🛒 Order Number", f"#ORD-{self.order_id:04d}"))
+    order_fields.append(("🧑‍💼 Completing Staff", staff_ping))
+    if welcome:
+      order_fields.append(("💬 Staff Message", welcome[:1024]))
+    order_fields.append(("🛡️ Safety Reminder", "Do not share personal, password, or payment details in this ticket."))
+    order_welcome_view = TicketControlView(
+      order_ticket=True,
       title="🎫 Order Ticket",
       description="A new order ticket has been created.  •  🟢 **Open · Unclaimed**",
-      colour=ticket_colour, timestamp=discord.utils.utcnow()
+      fields=order_fields,
+      footer=f"Nebula Shop • Order #{self.order_id} • Order Follow-up",
+      ping_text=f"{member.mention} {staff_ping} {role_ping}".strip(),
+      accent_colour=ticket_colour_int,
     )
-    order_welcome.add_field(name="👤 Customer", value=member.mention, inline=True)
-    order_welcome.add_field(name="📋 Request", value=(item or "Not provided")[:250], inline=True)
-    order_welcome.add_field(name="🕒 Created", value=f"<t:{followup_created}:R>", inline=True)
-    if order_budget:
-      order_welcome.add_field(name="💰 Budget", value=str(order_budget)[:1024], inline=True)
-    order_welcome.add_field(name="🛒 Order Number", value=f"#ORD-{self.order_id:04d}", inline=True)
-    order_welcome.add_field(name="🧑‍💼 Completing Staff", value=staff_ping, inline=True)
-    if welcome:
-      order_welcome.add_field(name="💬 Staff Message", value=welcome[:1024], inline=False)
-    order_welcome.add_field(name="🛡️ Safety Reminder", value="Do not share personal, password, or payment details in this ticket.", inline=False)
-    order_welcome.set_footer(text=f"Nebula Shop • Order #{self.order_id} • Order Follow-up")
     try:
       await ticket_channel.send(
-        content=f"{member.mention} {staff_ping} {role_ping}".strip(),
-        embed=order_welcome, view=TicketControlView(order_ticket=True),
+        view=order_welcome_view,
         allowed_mentions=discord.AllowedMentions(users=True, roles=order_ping_roles, everyone=False)
       )
     except discord.HTTPException:

@@ -1784,7 +1784,8 @@ async def on_message(message):
         active_prefix = _ai_mod._get_active_prefix(message.guild.id)
         allow_owner_ping = _ai_mod._is_owner_identity_query(cleaned_prompt)
         reply_allowed_mentions = _ai_mod._build_ai_allowed_mentions(allow_owner_ping=allow_owner_ping)
-        if not cleaned_prompt:
+        has_attachments = bool(getattr(message, "attachments", ()))
+        if not cleaned_prompt and not has_attachments:
           try:
             await message.reply(
               f"Hey {message.author.mention}, what can I help you with?",
@@ -1796,37 +1797,82 @@ async def on_message(message):
           try:
             async with message.channel.typing():
               reply_context = await _ai_mod._get_referenced_message_text(message)
+              image_parts = await _ai_mod._extract_image_parts(message)
+              effective_prompt = cleaned_prompt or ("Please describe and analyze the attached image." if image_parts else "")
+              if not effective_prompt:
+                await message.reply(
+                  f"Hey {message.author.mention}, what can I help you with?",
+                  allowed_mentions=reply_allowed_mentions,
+                )
+                return
               chat_ctx = await bot.get_context(message)
               ai_reply = await _ai_mod._run_ai_completion(
                 message.guild,
-                cleaned_prompt,
+                effective_prompt,
                 allow_tools=True,
                 ctx=chat_ctx,
                 reply_context=reply_context,
                 author=message.author,
+                channel_id=message.channel.id,
+                image_parts=image_parts,
               )
             ai_reply = _ai_mod._normalize_ai_owner_mention(ai_reply, allow_owner_ping)
-            chunks = _ai_mod._split_ai_discord_message(ai_reply, first_limit=1950, next_limit=1950)
-            await message.reply(chunks[0], allowed_mentions=reply_allowed_mentions)
-            for extra in chunks[1:]:
-              await message.channel.send(extra, allowed_mentions=discord.AllowedMentions.none())
+            chunks = _ai_mod._split_ai_discord_message(ai_reply, first_limit=3650, next_limit=3750)
+            footer_base = (
+              f"Nebula Manager AI • Part 1/{len(chunks)}"
+              if len(chunks) > 1
+              else "Nebula Manager • AI Assistant"
+            )
+            primary_view = _ai_mod.AIResponseLayoutView(
+              chunks[0],
+              author_id=message.author.id,
+              guild_id=message.guild.id,
+              channel_id=message.channel.id,
+              question=effective_prompt,
+              reply_context=reply_context,
+              image_parts=image_parts,
+              footer_text=footer_base,
+              accent_colour=_ai_mod.NEBULA_ACCENT_INT,
+              show_actions=True,
+            )
+            await message.reply(view=primary_view, allowed_mentions=reply_allowed_mentions)
+            for idx, extra in enumerate(chunks[1:], start=2):
+              extra_view = _ai_mod.AIResponseLayoutView(
+                extra,
+                footer_text=f"Nebula Manager AI • Part {idx}/{len(chunks)}",
+                accent_colour=_ai_mod.NEBULA_ACCENT_INT,
+                show_actions=False,
+              )
+              await message.channel.send(view=extra_view, allowed_mentions=discord.AllowedMentions.none())
           except commands.CommandError as exc:
             try:
-              await message.reply(_ai_mod._format_ai_action_error(message.guild, exc), allowed_mentions=reply_allowed_mentions)
+              err_view = _ai_mod.AIResponseLayoutView(
+                _ai_mod._format_ai_action_error(message.guild, exc),
+                accent_colour=_ai_mod.NEBULA_DANGER_INT,
+                show_actions=False,
+              )
+              await message.reply(view=err_view, allowed_mentions=reply_allowed_mentions)
             except discord.HTTPException:
               pass
           except _ai_mod.AIUserFacingError as exc:
             try:
-              await message.reply(str(exc), allowed_mentions=reply_allowed_mentions)
+              err_view = _ai_mod.AIResponseLayoutView(
+                str(exc),
+                accent_colour=_ai_mod.NEBULA_DANGER_INT,
+                show_actions=False,
+              )
+              await message.reply(view=err_view, allowed_mentions=reply_allowed_mentions)
             except discord.HTTPException:
               pass
           except Exception as exc:
             print(f"[AI CHAT TRIGGER ERROR] {type(exc).__name__}: {_ai_mod._sanitize_ai_error_text(str(exc))}")
             try:
-              await message.reply(
+              err_view = _ai_mod.AIResponseLayoutView(
                 "⚠️ I couldn't get a response from the AI service right now. Please try again in a moment.",
-                allowed_mentions=reply_allowed_mentions,
+                accent_colour=_ai_mod.NEBULA_DANGER_INT,
+                show_actions=False,
               )
+              await message.reply(view=err_view, allowed_mentions=reply_allowed_mentions)
             except discord.HTTPException:
               pass
 

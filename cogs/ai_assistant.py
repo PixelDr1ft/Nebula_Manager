@@ -20,6 +20,8 @@ from typing import Optional
 import aiohttp
 import discord
 from discord.ext import commands
+from google import genai
+from google.genai import errors as genai_errors, types as genai_types
 
 import database
 from theme import NEBULA_THEME, THEME_PANEL_DEFAULT_HEX, _theme_colour, _theme_rgb
@@ -36,7 +38,7 @@ from cogs.games import _create_and_start_poll
 from cogs.moderation import _apply_member_mute, _delete_messages_safely, _extract_suggestion_text_and_image, _post_suggestion_embed
 from cogs.shop_orders import _post_restock_announcement
 
-GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/"
 
 PREFERRED_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
@@ -52,37 +54,85 @@ AI_MAX_OUTPUT_TOKENS = 1024
 
 AI_TEMPERATURE = 0.4
 
-AI_MEMORY_MAX_MESSAGES = 8
+AI_HISTORY_MAX_TURNS = 10
 
-AI_MEMORY_TTL_SECONDS = 900.0
+SUPPORTED_IMAGE_MIME_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 
-_ai_chat_memory: dict[tuple[int, int], tuple[float, list[dict[str, str]]]] = {}
+_IMAGE_EXT_MIME_MAP = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+}
 
-def _get_ai_memory_messages(channel_id: Optional[int], user_id: Optional[int]) -> list[dict[str, str]]:
-  if not channel_id or not user_id:
-    return []
-  entry = _ai_chat_memory.get((int(channel_id), int(user_id)))
-  if not entry:
-    return []
-  updated_at, msgs = entry
-  if time.time() - updated_at > AI_MEMORY_TTL_SECONDS:
-    _ai_chat_memory.pop((int(channel_id), int(user_id)), None)
-    return []
-  return list(msgs[-AI_MEMORY_MAX_MESSAGES:])
+MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
-def _record_ai_memory_turn(channel_id: Optional[int], user_id: Optional[int], user_text: str, assistant_text: str) -> None:
-  if not channel_id or not user_id:
-    return
-  key = (int(channel_id), int(user_id))
-  now = time.time()
-  existing = _get_ai_memory_messages(channel_id, user_id)
-  existing.append({"role": "user", "content": str(user_text)[:900]})
-  existing.append({"role": "assistant", "content": str(assistant_text)[:1200]})
-  _ai_chat_memory[key] = (now, existing[-AI_MEMORY_MAX_MESSAGES:])
-  if len(_ai_chat_memory) > 400:
-    stale_keys = [k for k, (ts, _) in _ai_chat_memory.items() if now - ts > AI_MEMORY_TTL_SECONDS]
-    for k in stale_keys:
-      _ai_chat_memory.pop(k, None)
+MAX_IMAGE_ATTACHMENTS = 4
+
+NEBULA_ACCENT_INT = int(NEBULA_THEME["accent_primary"].lstrip("#"), 16)
+
+NEBULA_DANGER_INT = int(NEBULA_THEME["danger"].lstrip("#"), 16)
+
+def _resolve_image_mime_type(attachment: object) -> Optional[str]:
+  raw_ct = str(getattr(attachment, "content_type", "") or "").split(";", 1)[0].strip().casefold()
+  if raw_ct == "image/jpg":
+    raw_ct = "image/jpeg"
+  if raw_ct in SUPPORTED_IMAGE_MIME_TYPES:
+    return raw_ct
+  filename = str(getattr(attachment, "filename", "") or "").strip().casefold()
+  for ext, mime in _IMAGE_EXT_MIME_MAP.items():
+    if filename.endswith(ext):
+      return mime
+  return None
+
+async def _extract_image_parts(
+  message: Optional[discord.Message] = None,
+  *,
+  attachments: Optional[list[object]] = None,
+) -> list[genai_types.Part]:
+  """Read attached PNG/JPEG/WebP/GIF images asynchronously into Gemini Part.from_bytes objects."""
+  candidates = list(attachments or [])
+  if message is not None:
+    candidates.extend(getattr(message, "attachments", ()) or ())
+    if not candidates and getattr(message, "reference", None) is not None:
+      ref = message.reference.resolved
+      if not isinstance(ref, discord.Message) and getattr(message.reference, "message_id", None):
+        try:
+          ref = await message.channel.fetch_message(message.reference.message_id)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+          ref = None
+      if isinstance(ref, discord.Message):
+        candidates.extend(getattr(ref, "attachments", ()) or ())
+
+  parts: list[genai_types.Part] = []
+  seen_ids: set[int] = set()
+  for att in candidates:
+    if att is None:
+      continue
+    att_id = getattr(att, "id", None)
+    if att_id is not None:
+      if att_id in seen_ids:
+        continue
+      seen_ids.add(att_id)
+    mime_type = _resolve_image_mime_type(att)
+    if not mime_type:
+      continue
+    reported_size = getattr(att, "size", 0) or 0
+    if reported_size > MAX_IMAGE_ATTACHMENT_BYTES:
+      raise AIUserFacingError("⚠️ Attached image exceeds the 10 MB limit for vision analysis.")
+    try:
+      img_bytes = await att.read()
+    except (discord.HTTPException, OSError) as exc:
+      raise AIUserFacingError(f"⚠️ Couldn't download the attached image ({type(exc).__name__}).")
+    if not img_bytes:
+      continue
+    if len(img_bytes) > MAX_IMAGE_ATTACHMENT_BYTES:
+      raise AIUserFacingError("⚠️ Attached image exceeds the 10 MB limit for vision analysis.")
+    parts.append(genai_types.Part.from_bytes(data=img_bytes, mime_type=mime_type))
+    if len(parts) >= MAX_IMAGE_ATTACHMENTS:
+      break
+  return parts
 
 AI_OWNER_ID = 1390380473913573426
 
@@ -102,7 +152,9 @@ _OWNER_IDENTITY_RE = re.compile(
 
 _NEBULA_KEYWORD_RE = re.compile(r"\bNebula\b", re.IGNORECASE)
 
-_ai_clients = {}  # (api_key, base_url) -> AsyncOpenAI
+_ai_clients = {}  # (api_key, base_url) -> genai.Client.aio
+
+_ai_sdk_clients = {}  # (api_key, base_url) -> genai.Client (kept alive)
 
 _ai_available_models = {}  # (api_key, base_url) -> (fetched_at, list[str])
 
@@ -129,29 +181,32 @@ def _sanitize_ai_error_text(text: str, max_len: int = 2000) -> str:
   return cleaned.strip()[:max_len]
 
 def _format_ai_structured_error(exc: Exception) -> str:
-  """Extract and sanitize Gemini/OpenAI's full structured error response body."""
+  """Extract and sanitize Gemini's full structured error response body."""
   parts = []
-  body = getattr(exc, "body", None)
-  if body is not None:
-    try:
-      parts.append(json.dumps(body, ensure_ascii=False))
-    except (TypeError, ValueError):
-      parts.append(str(body))
+  for attr in ("response_json", "body", "details"):
+    payload = getattr(exc, attr, None)
+    if payload is not None:
+      try:
+        serialized = json.dumps(payload, ensure_ascii=False)
+      except (TypeError, ValueError):
+        serialized = str(payload)
+      if serialized and serialized not in parts:
+        parts.append(serialized)
   response = getattr(exc, "response", None)
   resp_text = getattr(response, "text", None)
   if isinstance(resp_text, str) and resp_text.strip():
-    serialized_body = parts[0] if parts else ""
-    if resp_text.strip() != serialized_body.strip():
+    if not any(resp_text.strip() == p.strip() for p in parts):
       parts.append(resp_text.strip())
-  msg = str(exc or "").strip()
+  msg = str(getattr(exc, "message", None) or exc or "").strip()
   if msg and not parts:
     parts.append(msg)
   return _sanitize_ai_error_text(" | ".join(parts) or type(exc).__name__, max_len=2000)
 
 def _extract_ai_status_code(exc: Exception) -> Optional[int]:
-  status = getattr(exc, "status_code", None)
-  if isinstance(status, int):
-    return status
+  for attr in ("code", "status_code"):
+    status = getattr(exc, attr, None)
+    if isinstance(status, int):
+      return status
   response = getattr(exc, "response", None)
   resp_status = getattr(response, "status_code", None)
   return resp_status if isinstance(resp_status, int) else None
@@ -171,41 +226,32 @@ def _retry_delay_for_attempt(exc: Exception, attempt: int) -> float:
         pass
   return min(delay, 4.0)
 
-def _normalize_ai_base_url(raw_url: str, using_gemini: bool = True) -> str:
+def _normalize_ai_base_url(raw_url: str = "", using_gemini: bool = True) -> str:
   cleaned = (raw_url or "").strip()
   if not cleaned:
-    return GEMINI_OPENAI_BASE_URL
-  if "generativelanguage.googleapis.com" in cleaned and "/openai" not in cleaned:
-    cleaned = cleaned.rstrip("/")
-    if not cleaned.endswith("/v1beta"):
-      cleaned = f"{cleaned}/v1beta"
-    cleaned = f"{cleaned}/openai/"
-  elif not cleaned.endswith("/"):
+    return GEMINI_API_BASE_URL
+  cleaned = re.sub(r"/v1beta/openai/?$", "/", cleaned, flags=re.IGNORECASE)
+  cleaned = re.sub(r"/openai/?$", "/", cleaned, flags=re.IGNORECASE)
+  if not cleaned.endswith("/"):
     cleaned = f"{cleaned}/"
   return cleaned
 
-def _get_ai_client(api_key: str, base_url: str):
-  from openai import AsyncOpenAI
-
-  client_key = (api_key, base_url)
-  client = _ai_clients.get(client_key)
-  if client is None:
-    client = (
-      AsyncOpenAI(
-        api_key=api_key,
-        base_url=base_url,
-        timeout=AI_REQUEST_TIMEOUT_SECONDS,
-        max_retries=0,
-      )
-      if base_url
-      else AsyncOpenAI(
-        api_key=api_key,
-        timeout=AI_REQUEST_TIMEOUT_SECONDS,
-        max_retries=0,
-      )
+def _get_ai_client(api_key: str, base_url: str = ""):
+  normalized = _normalize_ai_base_url(base_url, True)
+  client_key = (api_key, normalized)
+  aio_client = _ai_clients.get(client_key)
+  if aio_client is None:
+    http_kwargs: dict[str, object] = {"timeout": int(AI_REQUEST_TIMEOUT_SECONDS * 1000)}
+    if normalized and normalized.rstrip("/") != GEMINI_API_BASE_URL.rstrip("/"):
+      http_kwargs["base_url"] = normalized.rstrip("/")
+    sdk_client = genai.Client(
+      api_key=api_key,
+      http_options=genai_types.HttpOptions(**http_kwargs),
     )
-    _ai_clients[client_key] = client
-  return client, client_key
+    _ai_sdk_clients[client_key] = sdk_client
+    aio_client = sdk_client.aio
+    _ai_clients[client_key] = aio_client
+  return aio_client, client_key
 
 def _is_gemini_chat_model(model_id: str) -> bool:
   lowered = model_id.casefold()
@@ -226,11 +272,13 @@ def _rank_gemini_models(available_models: list[str]) -> list[str]:
   def _sort_key(name: str):
     lowered = name.casefold()
     is_preferred = 0 if lowered == PREFERRED_GEMINI_MODEL else 1
+    is_legacy = 1 if lowered.startswith(("gemini-2.5", "gemini-2.0", "gemini-1.5")) else 0
+    is_helium = 0 if lowered == "gemini-helium" else 1
     is_flash = 0 if "flash" in lowered else 1
     is_unstable = 1 if any(tag in lowered for tag in ("preview", "exp", "experimental")) else 0
     is_thinking = 1 if "thinking" in lowered else 0
     is_alias = 1 if lowered.endswith(("-latest", "-001", "-002")) else 0
-    return (is_preferred, is_flash, is_unstable, is_thinking, is_alias, lowered)
+    return (is_preferred, is_legacy, is_helium, is_flash, is_unstable, is_thinking, is_alias, lowered)
 
   ordered = sorted(dict.fromkeys(chat_models), key=_sort_key)
   return ordered[:6]
@@ -252,68 +300,55 @@ async def _fetch_available_gemini_models(client, client_key: tuple[str, str], ba
     if cached and (now - cached[0]) < AI_MODEL_CACHE_TTL_SECONDS:
       return cached[1]
 
-    from openai import (
-      APIConnectionError,
-      APIStatusError,
-      APITimeoutError,
-      AuthenticationError,
-      BadRequestError,
-      InternalServerError,
-      NotFoundError,
-      PermissionDeniedError,
-      RateLimitError,
-    )
-
-    page = None
-    last_exc = None
+    raw_models = []
     max_discovery_attempts = 2
     for attempt in range(1, max_discovery_attempts + 1):
       try:
-        page = await client.models.list()
+        pager = await client.models.list()
+        if hasattr(pager, "__aiter__"):
+          async for item in pager:
+            raw_models.append(item)
+        else:
+          raw_models = list(getattr(pager, "data", getattr(pager, "page", pager)) or [])
         break
       except asyncio.CancelledError:
         raise
-      except (AuthenticationError, PermissionDeniedError, BadRequestError, NotFoundError) as exc:
+      except (genai_errors.APIError, asyncio.TimeoutError, TimeoutError, aiohttp.ClientError, ConnectionError, OSError) as exc:
         status_code = _extract_ai_status_code(exc)
         safe_details = _format_ai_structured_error(exc)
-        print(
-          f"[AI DISCOVERY ERROR] status={status_code or type(exc).__name__} "
-          f"endpoint={base_url} response={safe_details}"
-        )
-        if status_code == 401 or isinstance(exc, AuthenticationError):
-          raise AIUserFacingError(
-            "⚠️ Gemini API key was rejected as invalid (HTTP 401). Check `GEMINI_API_KEY`."
-          )
-        if status_code == 403 or isinstance(exc, PermissionDeniedError):
-          raise AIUserFacingError(
-            "⚠️ Gemini API access was denied (HTTP 403). Check your project permissions and `GEMINI_API_KEY`."
-          )
-        lowered_err = safe_details.casefold()
-        if "api_key_invalid" in lowered_err or "api key not valid" in lowered_err:
-          raise AIUserFacingError(
-            "⚠️ Gemini API key was rejected as invalid (HTTP 400). Check `GEMINI_API_KEY`."
-          )
-        if "generativelanguage.googleapis.com" in (base_url or ""):
+        is_conn_timeout = isinstance(exc, (asyncio.TimeoutError, TimeoutError, aiohttp.ClientError, ConnectionError, OSError))
+        if status_code in {400, 401, 403, 404}:
           print(
-            f"[AI DISCOVERY FALLBACK] status={status_code or type(exc).__name__} "
-            f"falling back to configured model `{PREFERRED_GEMINI_MODEL}`"
+            f"[AI DISCOVERY ERROR] status={status_code} "
+            f"endpoint={base_url} response={safe_details}"
           )
-          return []
-        if status_code == 404 or isinstance(exc, NotFoundError):
+          if status_code == 401:
+            raise AIUserFacingError(
+              "⚠️ Gemini API key was rejected as invalid (HTTP 401). Check `GEMINI_API_KEY`."
+            )
+          if status_code == 403:
+            raise AIUserFacingError(
+              "⚠️ Gemini API access was denied (HTTP 403). Check your project permissions and `GEMINI_API_KEY`."
+            )
+          lowered_err = safe_details.casefold()
+          if "api_key_invalid" in lowered_err or "api key not valid" in lowered_err:
+            raise AIUserFacingError(
+              "⚠️ Gemini API key was rejected as invalid (HTTP 400). Check `GEMINI_API_KEY`."
+            )
+          if "generativelanguage.googleapis.com" in (base_url or GEMINI_API_BASE_URL):
+            print(
+              f"[AI DISCOVERY FALLBACK] status={status_code} "
+              f"falling back to configured model `{PREFERRED_GEMINI_MODEL}`"
+            )
+            return []
+          if status_code == 404:
+            raise AIUserFacingError(
+              "⚠️ Gemini API endpoint was not found (HTTP 404). Check `GEMINI_BASE_URL` and endpoint configuration."
+            )
           raise AIUserFacingError(
-            "⚠️ Gemini API endpoint was not found (HTTP 404). Check `OPENAI_BASE_URL` and endpoint configuration."
+            "⚠️ Gemini rejected the model listing request (HTTP 400). Check your API configuration."
           )
-        raise AIUserFacingError(
-          "⚠️ Gemini rejected the model listing request (HTTP 400). Check your API configuration."
-        )
-      except (APITimeoutError, asyncio.TimeoutError, APIConnectionError, RateLimitError, InternalServerError, APIStatusError) as exc:
-        last_exc = exc
-        status_code = _extract_ai_status_code(exc)
-        is_transient = (
-          isinstance(exc, (APITimeoutError, asyncio.TimeoutError, APIConnectionError, RateLimitError, InternalServerError))
-          or status_code in {408, 429, 500, 502, 503, 504}
-        )
-        safe_details = _format_ai_structured_error(exc)
+        is_transient = is_conn_timeout or status_code in {408, 429, 500, 502, 503, 504}
         if not is_transient:
           print(f"[AI DISCOVERY ERROR] status={status_code or 'unknown'} response={safe_details}")
           raise AIUserFacingError(
@@ -331,11 +366,11 @@ async def _fetch_available_gemini_models(client, client_key: tuple[str, str], ba
           f"[AI DISCOVERY FAILED] status={status_code or type(exc).__name__} "
           f"attempts={max_discovery_attempts} response={safe_details}"
         )
-        if status_code == 429 or isinstance(exc, RateLimitError):
+        if status_code == 429:
           raise AIUserFacingError(
             "⏳ Gemini rate limit or quota reached while checking models (HTTP 429). Please wait a moment and try again."
           )
-        if isinstance(exc, (APITimeoutError, asyncio.TimeoutError, APIConnectionError)):
+        if is_conn_timeout:
           raise AIUserFacingError(
             "⚠️ Timed out connecting to Gemini to verify available models. Please try again in a moment."
           )
@@ -343,11 +378,13 @@ async def _fetch_available_gemini_models(client, client_key: tuple[str, str], ba
           f"⚠️ Gemini is temporarily unavailable (HTTP {status_code or 503}). Please try again in a moment."
         )
 
-    raw_items = getattr(page, "data", page) or []
     discovered = []
     seen = set()
-    for item in raw_items:
-      raw_id = getattr(item, "id", item)
+    for item in raw_models:
+      actions = getattr(item, "supported_actions", None)
+      if actions and not any(str(a).casefold() == "generatecontent" for a in actions):
+        continue
+      raw_id = getattr(item, "name", None) or getattr(item, "id", item)
       clean_id = str(raw_id or "").strip()
       if clean_id.startswith("models/"):
         clean_id = clean_id[len("models/"):]
@@ -369,7 +406,7 @@ async def _resolve_gemini_candidate_models(
     fallback_list = (
       [explicit_model]
       if explicit_model
-      else [PREFERRED_GEMINI_MODEL, "gemini-3.6-flash", "gemini-2.5-flash-lite"]
+      else [PREFERRED_GEMINI_MODEL, "gemini-helium", "gemini-3.6-flash"]
     )
     cached_winner = _ai_resolved_models.get(client_key)
     if cached_winner and cached_winner not in fallback_list:
@@ -409,9 +446,7 @@ async def _prewarm_gemini_models() -> None:
   api_key = (os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
   if not api_key:
     return
-  base_url = _normalize_ai_base_url(os.getenv("GEMINI_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "", True)
-  if "generativelanguage.googleapis.com" not in (base_url or ""):
-    return
+  base_url = _normalize_ai_base_url(os.getenv("GEMINI_BASE_URL") or "", True)
   explicit_model = (os.getenv("GEMINI_MODEL") or "").strip()
   if explicit_model.startswith("models/"):
     explicit_model = explicit_model[len("models/"):]
@@ -1208,10 +1243,15 @@ async def _run_ai_completion(
   author: Optional[discord.abc.User] = None,
   system_override: Optional[str] = None,
   max_tokens: Optional[int] = None,
+  channel_id: Optional[int] = None,
+  image_parts: Optional[list[genai_types.Part]] = None,
+  save_memory: bool = True,
 ) -> str:
   question = (question or "").strip()
-  if not question:
+  if not question and not image_parts:
     return "Please provide a question or message for the AI assistant."
+  if not question and image_parts:
+    question = "Please describe and analyze the attached image."
 
   if allow_tools and ctx is not None:
     direct_args = _parse_direct_ai_moderation_args(question)
@@ -1222,20 +1262,8 @@ async def _run_ai_completion(
   if not api_key:
     return "AI is not configured yet. Set the `GEMINI_API_KEY` environment variable."
 
-  from openai import (
-    APIConnectionError,
-    APIStatusError,
-    APITimeoutError,
-    AuthenticationError,
-    BadRequestError,
-    NotFoundError,
-    PermissionDeniedError,
-    RateLimitError,
-  )
-
-  using_gemini = True
   provider_label = "Gemini"
-  base_url = _normalize_ai_base_url(os.getenv("GEMINI_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "", True)
+  base_url = _normalize_ai_base_url(os.getenv("GEMINI_BASE_URL") or "", True)
   client, client_key = resolve_runtime_hook("_get_ai_client", _get_ai_client)(api_key, base_url)
 
   explicit_model = (os.getenv("GEMINI_MODEL") or "").strip()
@@ -1277,138 +1305,141 @@ async def _run_ai_completion(
   if reply_context:
     user_content = f"Referenced message:\n{reply_context[:1200]}\n\nUser question:\n{user_content}"
 
-  ch_id = getattr(getattr(ctx, "channel", None), "id", None) if ctx is not None else None
+  ch_id = channel_id if channel_id is not None else (getattr(getattr(ctx, "channel", None), "id", None) if ctx is not None else None)
   author_id = getattr(effective_author, "id", None)
   use_memory = system_override is None and bool(ch_id and author_id)
-  history_messages = _get_ai_memory_messages(ch_id, author_id) if use_memory else []
+  history_messages = (
+    await database.get_ai_chat_history(ch_id, author_id, limit_turns=AI_HISTORY_MAX_TURNS)
+    if use_memory
+    else []
+  )
 
-  base_request_kwargs = {
-    "messages": [
-      {"role": "system", "content": system_prompt},
-      *history_messages,
-      {"role": "user", "content": user_content},
-    ],
-    "max_tokens": int(max_tokens) if max_tokens is not None else AI_MAX_OUTPUT_TOKENS,
+  contents: list[genai_types.Content] = []
+  for item in history_messages:
+    contents.append(
+      genai_types.Content(
+        role="model" if item["role"] in {"model", "assistant"} else "user",
+        parts=[genai_types.Part.from_text(text=item["content"])],
+      )
+    )
+  current_parts: list[genai_types.Part] = list(image_parts or [])
+  current_parts.append(genai_types.Part.from_text(text=user_content))
+  contents.append(genai_types.Content(role="user", parts=current_parts))
+
+  base_config_kwargs: dict[str, object] = {
+    "system_instruction": system_prompt,
+    "max_output_tokens": int(max_tokens) if max_tokens is not None else AI_MAX_OUTPUT_TOKENS,
     "temperature": AI_TEMPERATURE,
   }
   if tools_enabled:
-    base_request_kwargs["tools"] = [{
-      "type": "function",
-      "function": {
-        "name": "discord_action",
-        "description": "Perform one explicit Discord moderation or channel action requested by the user. Only call when the user clearly asks to perform the action, not when asking how.",
-        "parameters": {
-          "type": "object",
-          "properties": {
-            "action": {"type": "string", "enum": ["lock", "unlock", "timeout", "untimeout", "kick", "ban", "unban", "purge"]},
-            "user_id": {"type": "string", "description": "Exact target member Discord ID digits as a string, if the action needs a member."},
-            "duration": {"type": "string", "description": "Timeout duration such as 10m or 2h."},
-            "reason": {"type": "string"},
-            "amount": {"type": "integer", "description": "Number of messages to purge."}
-          },
-          "required": ["action"]
-        }
-      }
-    }]
-    base_request_kwargs["tool_choice"] = "auto"
+    discord_action_decl = genai_types.FunctionDeclaration(
+      name="discord_action",
+      description="Perform one explicit Discord moderation or channel action requested by the user. Only call when the user clearly asks to perform the action, not when asking how.",
+      parameters_json_schema={
+        "type": "object",
+        "properties": {
+          "action": {"type": "string", "enum": ["lock", "unlock", "timeout", "untimeout", "kick", "ban", "unban", "purge"]},
+          "user_id": {"type": "string", "description": "Exact target member Discord ID digits as a string, if the action needs a member."},
+          "duration": {"type": "string", "description": "Timeout duration such as 10m or 2h."},
+          "reason": {"type": "string"},
+          "amount": {"type": "integer", "description": "Number of messages to purge."},
+        },
+        "required": ["action"],
+      },
+    )
+    base_config_kwargs["tools"] = [genai_types.Tool(function_declarations=[discord_action_decl])]
 
   response = None
   request_started = time.perf_counter()
   for model_index, model_name in enumerate(candidate_models):
     has_next_model = model_index < (len(candidate_models) - 1)
-    request_kwargs = dict(base_request_kwargs)
-    request_kwargs["model"] = model_name
+    config_kwargs = dict(base_config_kwargs)
     retried_without_tools = False
-    retried_completion_tokens = False
     retried_without_temperature = False
 
     attempt = 1
     while attempt <= AI_TRANSIENT_MAX_ATTEMPTS:
       try:
-        response = await client.chat.completions.create(**request_kwargs)
+        config = genai_types.GenerateContentConfig(**config_kwargs)
+        response = await client.models.generate_content(
+          model=model_name,
+          contents=contents,
+          config=config,
+        )
         elapsed_ms = (time.perf_counter() - request_started) * 1000.0
-        if using_gemini and not explicit_model:
+        if not explicit_model:
           _ai_resolved_models[client_key] = model_name
-        print(f"[AI OK] model={model_name} attempt={attempt} elapsed={elapsed_ms:.0f}ms")
+        print(f"[AI OK] model={model_name} attempt={attempt} elapsed={elapsed_ms:.0f}ms vision={bool(image_parts)}")
         break
       except asyncio.CancelledError:
         raise
-      except (APITimeoutError, asyncio.TimeoutError, APIConnectionError, APIStatusError) as exc:
+      except (genai_errors.APIError, asyncio.TimeoutError, TimeoutError, aiohttp.ClientError, ConnectionError, OSError) as exc:
         status_code = _extract_ai_status_code(exc)
         safe_details = _format_ai_structured_error(exc)
+        is_conn_timeout = isinstance(exc, (asyncio.TimeoutError, TimeoutError, aiohttp.ClientError, ConnectionError, OSError))
 
-        if status_code == 400 or isinstance(exc, BadRequestError):
+        if status_code == 400:
           lowered_bad = safe_details.casefold()
           if (
             not retried_without_tools
-            and "tools" in request_kwargs
+            and "tools" in config_kwargs
             and any(tok in lowered_bad for tok in ("tool", "function_declaration", "function calling"))
           ):
             retried_without_tools = True
             print(
-              f"[AI PARAM ADJUST] status=400 model={model_name} endpoint={base_url or 'https://api.openai.com/v1/'} "
+              f"[AI PARAM ADJUST] status=400 model={model_name} endpoint={base_url} "
               f"retrying_without_tools=True response={safe_details}"
             )
-            request_kwargs.pop("tools", None)
-            request_kwargs.pop("tool_choice", None)
-            continue
-          if (
-            not retried_completion_tokens
-            and "max_tokens" in request_kwargs
-            and "max_tokens" in lowered_bad
-            and "max_completion_tokens" in lowered_bad
-          ):
-            retried_completion_tokens = True
-            print(
-              f"[AI PARAM ADJUST] status=400 model={model_name} endpoint={base_url or 'https://api.openai.com/v1/'} "
-              f"switching_max_completion_tokens=True response={safe_details}"
-            )
-            request_kwargs["max_completion_tokens"] = request_kwargs.pop("max_tokens")
+            config_kwargs.pop("tools", None)
             continue
           if (
             not retried_without_temperature
-            and "temperature" in request_kwargs
+            and "temperature" in config_kwargs
             and "temperature" in lowered_bad
           ):
             retried_without_temperature = True
             print(
-              f"[AI PARAM ADJUST] status=400 model={model_name} endpoint={base_url or 'https://api.openai.com/v1/'} "
+              f"[AI PARAM ADJUST] status=400 model={model_name} endpoint={base_url} "
               f"dropping_temperature=True response={safe_details}"
             )
-            request_kwargs.pop("temperature", None)
+            config_kwargs.pop("temperature", None)
             continue
           if "user location is not supported" in lowered_bad or "failed_precondition" in lowered_bad:
             print(
-              f"[AI GEO RESTRICTION] status=400 model={model_name} endpoint={base_url or 'https://api.openai.com/v1/'} "
+              f"[AI GEO RESTRICTION] status=400 model={model_name} endpoint={base_url} "
               f"response={safe_details}"
             )
             raise AIUserFacingError(
               f"⚠️ {provider_label} AI is unavailable from the bot's current hosting region (HTTP 400: User location is not supported)."
             )
+          if "api_key_invalid" in lowered_bad or "api key not valid" in lowered_bad:
+            raise AIUserFacingError(
+              "⚠️ Gemini API key was rejected as invalid (HTTP 400). Check `GEMINI_API_KEY`."
+            )
           print(
-            f"[AI BAD REQUEST] status=400 model={model_name} endpoint={base_url or 'https://api.openai.com/v1/'} "
-            f"tools_included={'tools' in request_kwargs} response={safe_details}"
+            f"[AI BAD REQUEST] status=400 model={model_name} endpoint={base_url} "
+            f"tools_included={'tools' in config_kwargs} response={safe_details}"
           )
           raise AIUserFacingError(
             f"⚠️ The {provider_label} AI request was rejected as invalid (HTTP 400). Check the bot terminal for the exact rejected parameter."
           )
 
-        if status_code == 401 or isinstance(exc, AuthenticationError):
+        if status_code == 401:
           print(f"[AI AUTH ERROR] status=401 model={model_name} response={safe_details}")
           raise AIUserFacingError(
             "⚠️ Gemini API key was rejected as invalid (HTTP 401). Check `GEMINI_API_KEY`."
           )
 
-        if status_code == 403 or isinstance(exc, PermissionDeniedError):
+        if status_code == 403:
           print(f"[AI PERMISSION ERROR] status=403 model={model_name} response={safe_details}")
           raise AIUserFacingError(
             f"⚠️ Access to {provider_label} model `{model_name}` was denied (HTTP 403). Check API key permissions or project access."
           )
 
-        if status_code == 404 or isinstance(exc, NotFoundError):
+        if status_code == 404:
           print(
             f"[AI MODEL/ENDPOINT NOT FOUND] status=404 model={model_name} "
-            f"endpoint={base_url or 'https://api.openai.com/v1/'} response={safe_details}"
+            f"endpoint={base_url} response={safe_details}"
           )
           _ai_available_models.pop(client_key, None)
           if _ai_resolved_models.get(client_key) == model_name:
@@ -1418,14 +1449,11 @@ async def _run_ai_completion(
             break
           raise AIUserFacingError(
             f"⚠️ The configured {provider_label}/AI model or endpoint could not be found (HTTP 404). "
-            "Check `GEMINI_MODEL` / `OPENAI_MODEL` and endpoint settings in your bot environment."
+            "Check `GEMINI_MODEL` and endpoint settings in your bot environment."
           )
 
-        is_rate_limit = status_code == 429 or isinstance(exc, RateLimitError)
-        is_transient = (
-          isinstance(exc, (APITimeoutError, asyncio.TimeoutError, APIConnectionError, RateLimitError))
-          or status_code in {408, 429, 500, 502, 503, 504}
-        )
+        is_rate_limit = status_code == 429
+        is_transient = is_conn_timeout or status_code in {408, 429, 500, 502, 503, 504}
         if not is_transient:
           print(
             f"[AI API ERROR] status={status_code or 'unknown'} model={model_name} "
@@ -1481,7 +1509,7 @@ async def _run_ai_completion(
           raise AIUserFacingError(
             "⏳ The AI service rate limit or free-tier quota was exceeded (HTTP 429). Please wait a moment and try again."
           )
-        if isinstance(exc, (APITimeoutError, asyncio.TimeoutError, APIConnectionError)):
+        if is_conn_timeout:
           raise AIUserFacingError(
             "⚠️ The AI service connection timed out after retrying. Please try again in a moment."
           )
@@ -1493,15 +1521,21 @@ async def _run_ai_completion(
     if response is not None:
       break
 
-  if response is None or not getattr(response, "choices", None):
+  if response is None:
     raise AIUserFacingError("⚠️ The AI service did not return a response. Please try again in a moment.")
 
-  msg = response.choices[0].message
-  if allow_tools and ctx is not None and getattr(msg, "tool_calls", None):
-    call = msg.tool_calls[0]
-    try:
-      args = json.loads(call.function.arguments or "{}")
-    except json.JSONDecodeError:
+  func_calls = getattr(response, "function_calls", None) or []
+  if allow_tools and ctx is not None and func_calls:
+    call = func_calls[0]
+    raw_args = getattr(call, "args", None)
+    if isinstance(raw_args, str):
+      try:
+        args = json.loads(raw_args or "{}")
+      except json.JSONDecodeError:
+        raise AIUserFacingError("⚠️ I received an invalid action format from the AI. Please try again.")
+    elif isinstance(raw_args, dict):
+      args = dict(raw_args)
+    else:
       raise AIUserFacingError("⚠️ I received an invalid action format from the AI. Please try again.")
     if not isinstance(args, dict):
       raise AIUserFacingError("⚠️ I received an invalid action format from the AI. Please try again.")
@@ -1509,11 +1543,26 @@ async def _run_ai_completion(
       return "I didn't execute any moderation action because your message looked like a question rather than an explicit command."
     return await _execute_ai_discord_action(ctx, args)
 
-  final_reply = (msg.content or "I couldn't generate a response.").strip()[:5500]
+  resp_text = getattr(response, "text", None)
+  candidates = getattr(response, "candidates", None)
+  if resp_text is None and candidates is not None and len(candidates) == 0:
+    raise AIUserFacingError("⚠️ The AI service did not return a response. Please try again in a moment.")
+  if resp_text is None and not func_calls:
+    raise AIUserFacingError("⚠️ The AI service did not return a response. Please try again in a moment.")
+
+  final_reply = (resp_text or "I couldn't generate a response.").strip()[:5500]
   if system_override is None:
     final_reply = _sanitize_ai_persona_reply(question, final_reply)
-  if use_memory and final_reply:
-    _record_ai_memory_turn(ch_id, author_id, question, final_reply)
+  if use_memory and save_memory and final_reply:
+    stored_user = f"{question} [attached image]" if image_parts else question
+    await database.append_ai_chat_turn(
+      guild.id if guild else None,
+      ch_id,
+      author_id,
+      stored_user,
+      final_reply,
+      max_turns=AI_HISTORY_MAX_TURNS,
+    )
   return final_reply
 
 async def _generate_ai_writer_text(
@@ -1684,31 +1733,258 @@ def _split_ai_discord_message(text: str, first_limit: int = 1950, next_limit: in
 
   return chunks
 
-async def _send_ai_command_reply(ctx: commands.Context, content: str, query_text: str = "") -> None:
-  """Reply to $ai / /ai while triggering Discord's real user notification and preserving formatting."""
+class AIResponseLayoutView(discord.ui.LayoutView):
+  """Components V2 container for Nebula AI chat responses with Regenerate & Clear Chat buttons."""
+
+  def __init__(
+    self,
+    body_text: str,
+    *,
+    author_id: Optional[int] = None,
+    guild_id: Optional[int] = None,
+    channel_id: Optional[int] = None,
+    question: str = "",
+    reply_context: str = "",
+    image_parts: Optional[list[genai_types.Part]] = None,
+    ping_text: str = "",
+    footer_text: str = "Nebula Manager • AI Assistant",
+    accent_colour: int = NEBULA_ACCENT_INT,
+    show_actions: bool = True,
+    timeout: float = 600.0,
+  ) -> None:
+    super().__init__(timeout=timeout)
+    self.author_id = int(author_id) if author_id else None
+    self.guild_id = int(guild_id) if guild_id else None
+    self.channel_id = int(channel_id) if channel_id else None
+    self.question = str(question or "")
+    self.reply_context = str(reply_context or "")
+    self.image_parts = list(image_parts) if image_parts else []
+    self.footer_text = str(footer_text or "")[:180]
+    self.accent_colour = accent_colour
+    self.show_actions = bool(show_actions and self.author_id and self.question)
+
+    clean_ping = str(ping_text or "").strip()
+    if clean_ping:
+      self.add_item(discord.ui.TextDisplay(clean_ping[:200]))
+
+    footer_line = f"-# {self.footer_text}" if self.footer_text else ""
+    budget = 3920 - len(clean_ping) - len(footer_line)
+    safe_body = (str(body_text or "").strip() or "I couldn't generate a response.")[:max(100, budget)]
+
+    children: list[discord.ui.Item] = [discord.ui.TextDisplay(safe_body)]
+    if footer_line:
+      children.append(discord.ui.TextDisplay(footer_line))
+
+    if self.show_actions:
+      regen_btn = discord.ui.Button(
+        label="Regenerate",
+        emoji="🔄",
+        style=discord.ButtonStyle.secondary,
+      )
+      regen_btn.callback = self._on_regenerate
+      clear_btn = discord.ui.Button(
+        label="Clear Chat",
+        emoji="🧹",
+        style=discord.ButtonStyle.danger,
+      )
+      clear_btn.callback = self._on_clear_chat
+      children.append(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
+      children.append(discord.ui.ActionRow(regen_btn, clear_btn))
+
+    self.add_item(discord.ui.Container(*children, accent_colour=accent_colour))
+
+  def _is_authorized(self, interaction: discord.Interaction) -> bool:
+    if self.author_id is None:
+      return False
+    if interaction.user.id == self.author_id:
+      return True
+    if interaction.guild is not None and isinstance(interaction.user, discord.Member):
+      return is_main_owner(interaction.user)
+    return False
+
+  async def _on_regenerate(self, interaction: discord.Interaction) -> None:
+    if not self._is_authorized(interaction):
+      return await interaction.response.send_message(
+        "Only the person who asked this question can regenerate it.",
+        ephemeral=True,
+      )
+    if interaction.guild is not None and not database.ai_is_enabled(interaction.guild.id, interaction.channel):
+      return await interaction.response.send_message(
+        "🔒 The AI assistant is currently disabled here.",
+        ephemeral=True,
+      )
+    await interaction.response.defer(ephemeral=False)
+    try:
+      result = await resolve_runtime_hook("_run_ai_completion", _run_ai_completion)(
+        interaction.guild,
+        self.question,
+        allow_tools=False,
+        reply_context=self.reply_context,
+        author=interaction.user,
+        channel_id=self.channel_id or getattr(interaction.channel, "id", None),
+        image_parts=self.image_parts,
+        save_memory=False,
+      )
+      allow_owner_ping = _is_owner_identity_query(self.question)
+      clean_text = _normalize_ai_owner_mention(result, allow_owner_ping)
+      chunks = _split_ai_discord_message(clean_text, first_limit=3650, next_limit=3750)
+      refreshed = AIResponseLayoutView(
+        chunks[0],
+        author_id=self.author_id,
+        guild_id=self.guild_id,
+        channel_id=self.channel_id,
+        question=self.question,
+        reply_context=self.reply_context,
+        image_parts=self.image_parts,
+        footer_text=f"{self.footer_text} • Regenerated" if "Regenerated" not in self.footer_text else self.footer_text,
+        accent_colour=NEBULA_ACCENT_INT,
+        show_actions=True,
+      )
+      await interaction.edit_original_response(
+        view=refreshed,
+        allowed_mentions=_build_ai_allowed_mentions(allow_owner_ping=allow_owner_ping),
+      )
+    except AIUserFacingError as exc:
+      await interaction.followup.send(str(exc), ephemeral=True)
+    except Exception as exc:
+      print(f"[AI REGENERATE ERROR] {type(exc).__name__}: {_sanitize_ai_error_text(str(exc))}")
+      await interaction.followup.send(
+        "⚠️ Couldn't regenerate a response right now. Please try again shortly.",
+        ephemeral=True,
+      )
+
+  async def _on_clear_chat(self, interaction: discord.Interaction) -> None:
+    if not self._is_authorized(interaction):
+      return await interaction.response.send_message(
+        "Only the person who asked this question can clear their chat memory.",
+        ephemeral=True,
+      )
+    ch_id = self.channel_id or getattr(interaction.channel, "id", None)
+    deleted = await database.clear_ai_chat_history(ch_id, self.author_id)
+    if deleted:
+      await interaction.response.send_message(
+        f"🧹 Cleared your saved chat memory in this channel ({deleted} message(s)).",
+        ephemeral=True,
+      )
+    else:
+      await interaction.response.send_message(
+        "You don't have any saved chat memory in this channel yet.",
+        ephemeral=True,
+      )
+
+class TicketAISummaryLayoutView(discord.ui.LayoutView):
+  """Components V2 container for ticket AI handoff summaries."""
+
+  def __init__(
+    self,
+    *,
+    channel_name: str,
+    summary_text: str,
+    kind: str,
+    channel_id: int,
+    accent_colour: int = NEBULA_ACCENT_INT,
+    timeout: float = 180.0,
+  ) -> None:
+    super().__init__(timeout=timeout)
+    header = f"## 🎟️ Ticket AI Summary • #{channel_name}"
+    footer = f"-# Type: {str(kind).replace('_', ' ').title()} • Channel ID: {channel_id}"
+    budget = max(200, 3900 - len(header) - len(footer))
+    body = (str(summary_text or "").strip() or "No summary generated.")[:budget]
+    container = discord.ui.Container(
+      discord.ui.TextDisplay(header),
+      discord.ui.Separator(spacing=discord.SeparatorSpacing.small),
+      discord.ui.TextDisplay(body),
+      discord.ui.Separator(spacing=discord.SeparatorSpacing.small),
+      discord.ui.TextDisplay(footer),
+      accent_colour=accent_colour,
+    )
+    self.add_item(container)
+
+async def _send_ai_command_reply(
+  ctx: commands.Context,
+  content: str,
+  query_text: str = "",
+  *,
+  image_parts: Optional[list[genai_types.Part]] = None,
+  reply_context: str = "",
+  show_actions: bool = True,
+  is_error: bool = False,
+) -> None:
+  """Reply to $ai / /ai using Components V2 LayoutView while keeping pings & formatting clean."""
   allow_owner_ping = _is_owner_identity_query(query_text)
   clean_text = _normalize_ai_owner_mention(content, allow_owner_ping)
   is_prefix_reply = ctx.interaction is None and getattr(ctx, "message", None) is not None
+  ping_text = "" if is_prefix_reply else ctx.author.mention
+  accent = NEBULA_DANGER_INT if is_error else NEBULA_ACCENT_INT
+  chunks = _split_ai_discord_message(
+    clean_text,
+    first_limit=max(200, 3650 - len(ping_text)),
+    next_limit=3750,
+  )
+  ch_id = getattr(getattr(ctx, "channel", None), "id", None)
+  guild_id = getattr(getattr(ctx, "guild", None), "id", None)
+  author_id = getattr(getattr(ctx, "author", None), "id", None)
+  footer_base = (
+    f"Nebula Manager AI • Part 1/{len(chunks)}"
+    if len(chunks) > 1
+    else "Nebula Manager • AI Assistant"
+  )
+  primary_view = AIResponseLayoutView(
+    chunks[0],
+    author_id=author_id,
+    guild_id=guild_id,
+    channel_id=ch_id,
+    question=query_text,
+    reply_context=reply_context,
+    image_parts=image_parts,
+    ping_text=ping_text,
+    footer_text=footer_base,
+    accent_colour=accent,
+    show_actions=(show_actions and not is_error),
+  )
+
   if is_prefix_reply:
-    chunks = _split_ai_discord_message(clean_text, first_limit=1950, next_limit=1950)
     reply_mentions = _build_ai_allowed_mentions(allow_owner_ping=allow_owner_ping)
     try:
-      await ctx.reply(chunks[0], mention_author=True, allowed_mentions=reply_mentions)
-      for extra in chunks[1:]:
-        await ctx.send(extra, allowed_mentions=discord.AllowedMentions.none())
+      await ctx.reply(view=primary_view, mention_author=True, allowed_mentions=reply_mentions)
+      for idx, extra in enumerate(chunks[1:], start=2):
+        extra_view = AIResponseLayoutView(
+          extra,
+          footer_text=f"Nebula Manager AI • Part {idx}/{len(chunks)}",
+          accent_colour=accent,
+          show_actions=False,
+        )
+        await ctx.send(view=extra_view, allowed_mentions=discord.AllowedMentions.none())
       return
     except discord.HTTPException:
       pass
-  # Slash responses (/ai) and deleted-message fallbacks have no chat reference,
-  # so mention only ctx.author (and owner if owner-identity query) via explicit whitelist.
-  prefix = f"{ctx.author.mention}\n" if "\n" in clean_text else f"{ctx.author.mention} "
-  chunks = _split_ai_discord_message(clean_text, first_limit=max(200, 1950 - len(prefix)), next_limit=1950)
+
+  # Slash responses (/ai) and deleted-message fallbacks put the user mention in TextDisplay.
+  slash_view = AIResponseLayoutView(
+    chunks[0],
+    author_id=author_id,
+    guild_id=guild_id,
+    channel_id=ch_id,
+    question=query_text,
+    reply_context=reply_context,
+    image_parts=image_parts,
+    ping_text=ctx.author.mention,
+    footer_text=footer_base,
+    accent_colour=accent,
+    show_actions=(show_actions and not is_error),
+  )
   author_only_mentions = _build_ai_allowed_mentions(
     allow_owner_ping=allow_owner_ping, ping_user=ctx.author
   )
-  await ctx.send(prefix + chunks[0], allowed_mentions=author_only_mentions)
-  for extra in chunks[1:]:
-    await ctx.send(extra, allowed_mentions=discord.AllowedMentions.none())
+  await ctx.send(view=slash_view, allowed_mentions=author_only_mentions)
+  for idx, extra in enumerate(chunks[1:], start=2):
+    extra_view = AIResponseLayoutView(
+      extra,
+      footer_text=f"Nebula Manager AI • Part {idx}/{len(chunks)}",
+      accent_colour=accent,
+      show_actions=False,
+    )
+    await ctx.send(view=extra_view, allowed_mentions=discord.AllowedMentions.none())
 
 class AIAssistantCog(commands.Cog):
     """Gemini-powered AI assistant, chat triggers, tool actions, and AI writers."""
@@ -2051,14 +2327,13 @@ class AIAssistantCog(commands.Cog):
           f"• **Latest activity:** {last_msg[:300]}"
         )
 
-      embed = discord.Embed(
-        title=f"🎟️ Ticket AI Summary • #{target_channel.name}",
-        description=summary_text[:3800],
-        colour=_theme_colour("accent_primary"),
-        timestamp=discord.utils.utcnow(),
+      summary_view = TicketAISummaryLayoutView(
+        channel_name=target_channel.name,
+        summary_text=summary_text,
+        kind=str(kind),
+        channel_id=target_channel.id,
       )
-      embed.set_footer(text=f"Type: {str(kind).title()} • Channel ID: {target_channel.id}")
-      await ctx.reply(embed=embed, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+      await ctx.reply(view=summary_view, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
 
     @discord.app_commands.describe(target="Optional: #channel, channel ID, category ID, or 'all' to clear channel/category disables.")
     @commands.hybrid_command(name="aion", description="Main Owner: enable the AI assistant for the server or a specific channel/category.")
@@ -2324,15 +2599,19 @@ class AIAssistantCog(commands.Cog):
     @commands.command(name="aireset", aliases=["forgetai"], help="Clear your recent AI chat memory in this channel.")
     async def ai_reset(self, ctx):
       ch_id = getattr(ctx.channel, "id", None)
-      removed = _ai_chat_memory.pop((int(ch_id), int(ctx.author.id)), None) if ch_id else None
+      removed = await database.clear_ai_chat_history(ch_id, ctx.author.id) if ch_id else 0
       if removed:
-        await ctx.reply("🧹 Cleared your recent chat memory in this channel.", mention_author=False)
+        await ctx.reply(f"🧹 Cleared your recent chat memory in this channel ({removed} message(s)).", mention_author=False)
       else:
         await ctx.reply("You don't have any saved chat memory in this channel yet.", mention_author=False)
 
+    @discord.app_commands.describe(
+      question="Your question or message for Nebula Manager.",
+      image="Optional image (PNG, JPEG, WebP, or GIF) for Gemini Vision analysis.",
+    )
     @commands.hybrid_command(name="ai", description='Ask the configured AI assistant a question.')
     @commands.cooldown(1, 4, commands.BucketType.user)
-    async def ai_assistant(self, ctx, *, question: str):
+    async def ai_assistant(self, ctx, *, question: str, image: Optional[discord.Attachment] = None):
       if ctx.guild is not None:
         if not database.ai_server_is_enabled(ctx.guild.id):
           return await ctx.reply(
@@ -2349,6 +2628,11 @@ class AIAssistantCog(commands.Cog):
           await ctx.defer()
         async with ctx.typing():
           reply_context = await _get_referenced_message_text(getattr(ctx, "message", None))
+          explicit_attachments = [image] if image is not None else None
+          image_parts = await _extract_image_parts(
+            getattr(ctx, "message", None),
+            attachments=explicit_attachments,
+          )
           result = await resolve_runtime_hook("_run_ai_completion", _run_ai_completion)(
             ctx.guild,
             question,
@@ -2356,16 +2640,24 @@ class AIAssistantCog(commands.Cog):
             ctx=ctx,
             reply_context=reply_context,
             author=ctx.author,
+            channel_id=getattr(ctx.channel, "id", None),
+            image_parts=image_parts,
           )
-        await _send_ai_command_reply(ctx, result, query_text=question)
+        await _send_ai_command_reply(
+          ctx,
+          result,
+          query_text=question,
+          image_parts=image_parts,
+          reply_context=reply_context,
+        )
       except commands.CommandError as exc:
         try:
-          await _send_ai_command_reply(ctx, _format_ai_action_error(ctx.guild, exc))
+          await _send_ai_command_reply(ctx, _format_ai_action_error(ctx.guild, exc), show_actions=False, is_error=True)
         except discord.HTTPException:
           pass
       except AIUserFacingError as exc:
         try:
-          await _send_ai_command_reply(ctx, str(exc))
+          await _send_ai_command_reply(ctx, str(exc), show_actions=False, is_error=True)
         except discord.HTTPException:
           pass
       except Exception as exc:
@@ -2374,6 +2666,8 @@ class AIAssistantCog(commands.Cog):
           await _send_ai_command_reply(
             ctx,
             "⚠️ AI request failed. Check your Gemini API key, model access, rate limit, and network connection.",
+            show_actions=False,
+            is_error=True,
           )
         except discord.HTTPException:
           pass

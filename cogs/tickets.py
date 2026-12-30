@@ -132,16 +132,18 @@ async def create_ticket_channel(interaction: discord.Interaction, kind: str):
         (channel.id, guild.id, time.time()))
   database.db.commit()
   try:
-    embed_colour = discord.Colour(int(colour, 16))
+    embed_colour_int = int(colour, 16)
   except (TypeError, ValueError):
-    embed_colour = _theme_colour("accent_primary")
+    embed_colour_int = NEBULA_TICKET_ACCENT_INT
   ticket_guidance = {
     "buy": "Please share the product/service you want, your budget, and any preferences. Our sales team will help you with availability and pricing.",
     "sell": "Please provide the item/service you are offering, your asking price, stock, and delivery details. Our team will review your offer.",
     "middleman": "Please keep both traders in this ticket and clearly explain the trade, items, and total value. Never proceed until the middleman confirms the process.",
     "support": "Please explain your issue clearly and include your order ID if you have one. Our support team will review it and guide you.",
   }
-  embed = discord.Embed(
+  ping = " ".join(role.mention for role in ticket_ping_roles)
+  welcome_view = TicketControlView(
+    order_ticket=False,
     title=f"📩 {kind.title()} Ticket — Welcome!",
     description=(
       f"Welcome {interaction.user.mention}! Your **{kind.title()}** ticket has been created.\n\n"
@@ -151,12 +153,13 @@ async def create_ticket_channel(interaction: discord.Interaction, kind: str):
       "• Keep all discussion and proofs inside this ticket.\n"
       "• Do not spam ping staff.\n"
       "• Never share passwords or sensitive account information."
-    ), colour=embed_colour, timestamp=discord.utils.utcnow()
+    ),
+    footer="Nebula Shop • Safe & Trusted Trading",
+    ping_text=f"{interaction.user.mention} {ping}".strip(),
+    accent_colour=embed_colour_int,
   )
-  embed.set_footer(text="Nebula Shop • Safe & Trusted Trading")
-  ping = " ".join(role.mention for role in ticket_ping_roles)
   await channel.send(
-    content=f"{interaction.user.mention} {ping}".strip(), embed=embed, view=TicketControlView(),
+    view=welcome_view,
     allowed_mentions=discord.AllowedMentions(users=True, roles=ticket_ping_roles, everyone=False)
   )
   await interaction.response.send_message(f"Created your ticket: {channel.mention}", ephemeral=True)
@@ -473,40 +476,45 @@ async def create_ticket_channel_from_form(interaction, kind, item, budget, notes
   }
   item_label, budget_label, notes_label = labels.get(kind, labels["support"])
   try:
-    embed_colour = discord.Colour(int(colour, 16))
+    embed_colour_int = int(colour, 16)
   except (TypeError, ValueError):
-    embed_colour = _theme_colour("accent_primary")
+    embed_colour_int = NEBULA_TICKET_ACCENT_INT
 
   created_timestamp = int(time.time())
-  embed = discord.Embed(
-    title=f"🎫 {kind.title()} Ticket",
-    description=f"A new {kind} ticket has been created.  •  🟢 **Open · Unclaimed**",
-    colour=embed_colour, timestamp=discord.utils.utcnow()
-  )
-  embed.add_field(name="👤 Customer", value=interaction.user.mention, inline=True)
-  embed.add_field(name="📋 Request", value=(item or "Not provided")[:250], inline=True)
-  embed.add_field(name="🕒 Created", value=f"<t:{created_timestamp}:R>", inline=True)
+  ticket_fields = [
+    ("👤 Customer", interaction.user.mention),
+    ("📋 Request", (item or "Not provided")[:250]),
+    ("🕒 Created", f"<t:{created_timestamp}:R>"),
+  ]
   if budget:
-    embed.add_field(name=budget_label, value=str(budget)[:1024], inline=True)
+    ticket_fields.append((budget_label, str(budget)[:1024]))
   if notes:
-    embed.add_field(name=notes_label, value=str(notes)[:1024], inline=False)
+    ticket_fields.append((notes_label, str(notes)[:1024]))
   if kind == "middleman" and other_trader_mention:
-    embed.add_field(name="🤝 Other Trader", value=other_trader_mention, inline=True)
+    ticket_fields.append(("🤝 Other Trader", other_trader_mention))
   if welcome:
-    embed.add_field(name="💬 Staff Message", value=welcome[:1024], inline=False)
-  embed.add_field(name="🛡️ Safety Reminder", value="Do not share personal, password, or payment details in this ticket.", inline=False)
-  embed.set_footer(text="Nebula Shop • Safe & Trusted Trading")
+    ticket_fields.append(("💬 Staff Message", welcome[:1024]))
+  ticket_fields.append(("🛡️ Safety Reminder", "Do not share personal, password, or payment details in this ticket."))
 
   ping = " ".join(role.mention for role in ticket_ping_roles)
   trader_mention = f" {other_trader_mention}" if other_trader_mention else ""
   welcome_content = f"{interaction.user.mention}{trader_mention} {ping}".strip()
   allowed = discord.AllowedMentions(users=True, roles=ticket_ping_roles, everyone=False)
-  # Send the welcome independently of the interactive controls. If an embed
-  # or view is rejected, the user still gets a readable welcome in the ticket.
+  welcome_card_view = TicketControlView(
+    order_ticket=False,
+    title=f"🎫 {kind.title()} Ticket",
+    description=f"A new {kind} ticket has been created.  •  🟢 **Open · Unclaimed**",
+    fields=ticket_fields,
+    footer="Nebula Shop • Safe & Trusted Trading",
+    ping_text=welcome_content,
+    accent_colour=embed_colour_int,
+  )
+  # Send the unified Components V2 welcome + control card, keeping a readable
+  # fallback if Discord ever rejects the rich layout payload.
   try:
-    await channel.send(content=welcome_content, embed=embed, allowed_mentions=allowed)
+    await channel.send(view=welcome_card_view, allowed_mentions=allowed)
   except Exception as welcome_exc:
-    print(f"Ticket welcome embed failed in channel {channel.id}: {type(welcome_exc).__name__}: {welcome_exc}")
+    print(f"Ticket welcome card failed in channel {channel.id}: {type(welcome_exc).__name__}: {welcome_exc}")
     fallback = (
       f"Welcome {interaction.user.mention}! Your **{kind.title()}** ticket is open.\n\n"
       f"{ticket_guidance.get(kind, 'A staff member will assist you shortly.')}\n\n"
@@ -516,17 +524,10 @@ async def create_ticket_channel_from_form(interaction, kind, item, budget, notes
       "Please keep all discussion in this ticket and never share passwords or sensitive account information."
     )
     await channel.send(fallback, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False))
-
-  # Controls are a separate message so a view-registration problem cannot
-  # suppress the welcome message or make ticket creation appear to fail.
-  try:
-    await channel.send("**Ticket controls:**", view=TicketControlView())
-  except Exception as view_exc:
-    print(f"Ticket controls failed in channel {channel.id}: {type(view_exc).__name__}: {view_exc}")
     try:
-      await channel.send("Staff can manage this ticket using the ticket commands.")
-    except Exception as fallback_exc:
-      print(f"Ticket controls fallback failed in channel {channel.id}: {type(fallback_exc).__name__}: {fallback_exc}")
+      await channel.send(view=TicketControlView())
+    except Exception as view_exc:
+      print(f"Ticket controls fallback failed in channel {channel.id}: {type(view_exc).__name__}: {view_exc}")
 
   try:
     await interaction.followup.send(f"✅ Ticket created: {channel.mention}", ephemeral=True)
@@ -631,24 +632,79 @@ class TicketRenameModal(discord.ui.Modal):
       print(f"Ticket rename failed in {self.ticket_channel.id}: {type(exc).__name__}: {exc}")
       await interaction.followup.send("❌ Couldn't rename this ticket. Check bot permissions and rate limits, then try again.", ephemeral=True)
 
-class TicketControlView(discord.ui.View):
-  def __init__(self, order_ticket: bool = False):
-    super().__init__(timeout=None)
-    # Order follow-up tickets do not expose Add Member; normal tickets keep it.
-    if order_ticket:
-      add_member_button = next(
-        (
-          item for item in self.children
-          if isinstance(item, discord.ui.Button)
-          and item.custom_id == "nebula_ticket_add_member"
-        ),
-        None
-      )
-      if add_member_button is not None:
-        self.remove_item(add_member_button)
+NEBULA_TICKET_ACCENT_INT = int(NEBULA_THEME["accent_primary"].lstrip("#"), 16)
 
-  @discord.ui.button(label="Claim", style=discord.ButtonStyle.success, emoji="🙋", custom_id="nebula_ticket_claim")
-  async def claim(self, interaction: discord.Interaction, button: discord.ui.Button):
+
+class TicketControlView(discord.ui.LayoutView):
+  """Components V2 Ticket Welcome Card and persistent staff/customer ticket controls."""
+
+  def __init__(
+    self,
+    order_ticket: bool = False,
+    *,
+    title: Optional[str] = None,
+    description: Optional[str] = None,
+    fields: Optional[list[tuple[str, str]]] = None,
+    footer: Optional[str] = None,
+    ping_text: Optional[str] = None,
+    accent_colour: Optional[int] = None,
+  ):
+    super().__init__(timeout=None)
+    self.order_ticket = bool(order_ticket)
+    accent_int = NEBULA_TICKET_ACCENT_INT if accent_colour is None else int(accent_colour)
+
+    clean_ping = str(ping_text or "").strip()
+    if clean_ping:
+      self.add_item(discord.ui.TextDisplay(clean_ping[:400]))
+
+    children: list[discord.ui.Item] = []
+    has_card_content = bool(title or description or fields)
+    if has_card_content:
+      header_parts = []
+      if title:
+        header_parts.append(f"## {title}")
+      if description:
+        header_parts.append(str(description))
+      header_text = "\n".join(header_parts)
+      footer_line = f"-# {str(footer)[:200]}" if footer else ""
+      body_budget = max(200, 3850 - len(clean_ping) - len(header_text) - len(footer_line))
+      if header_text:
+        children.append(discord.ui.TextDisplay(header_text[:1800]))
+      if fields:
+        field_lines = [f"**{name}:** {val}" for name, val in fields if name or val]
+        if field_lines:
+          children.append(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
+          children.append(discord.ui.TextDisplay("\n".join(field_lines)[:body_budget]))
+      if footer_line:
+        children.append(discord.ui.TextDisplay(footer_line))
+      children.append(discord.ui.Separator(spacing=discord.SeparatorSpacing.small))
+
+    claim_btn = discord.ui.Button(label="Claim", style=discord.ButtonStyle.success, emoji="🙋", custom_id="nebula_ticket_claim")
+    claim_btn.callback = self.claim
+    ping_btn = discord.ui.Button(label="Ping Staff", style=discord.ButtonStyle.primary, emoji="🔔", custom_id="nebula_ticket_ping_staff")
+    ping_btn.callback = self.ping_staff
+    rename_btn = discord.ui.Button(label="Rename", style=discord.ButtonStyle.secondary, emoji="✏️", custom_id="nebula_ticket_rename")
+    rename_btn.callback = self.rename
+
+    row1_items: list[discord.ui.Item] = [claim_btn, ping_btn]
+    if not self.order_ticket:
+      add_member_btn = discord.ui.Button(label="Add Member", style=discord.ButtonStyle.secondary, emoji="👥", custom_id="nebula_ticket_add_member")
+      add_member_btn.callback = self.add_member
+      row1_items.append(add_member_btn)
+    row1_items.append(rename_btn)
+
+    summary_btn = discord.ui.Button(label="Summary", style=discord.ButtonStyle.primary, emoji="📋", custom_id="nebula_ticket_summary")
+    summary_btn.callback = self.summary
+    lock_btn = discord.ui.Button(label="Lock / Unlock", style=discord.ButtonStyle.secondary, emoji="🔐", custom_id="nebula_ticket_lock_toggle")
+    lock_btn.callback = self.lock_toggle
+    close_btn = discord.ui.Button(label="Close", style=discord.ButtonStyle.danger, emoji="🔒", custom_id="nebula_ticket_close")
+    close_btn.callback = self.close
+
+    children.append(discord.ui.ActionRow(*row1_items))
+    children.append(discord.ui.ActionRow(summary_btn, lock_btn, close_btn))
+    self.add_item(discord.ui.Container(*children, accent_colour=accent_int))
+
+  async def claim(self, interaction: discord.Interaction):
     row = database.db.execute("SELECT guild_id,owner_id,kind,claimed_by FROM tickets WHERE channel_id=?",
              (interaction.channel.id,)).fetchone()
     if not row:
@@ -672,8 +728,7 @@ class TicketControlView(discord.ui.View):
     database.db.commit()
     await interaction.response.send_message(f"🙋 Ticket claimed by {interaction.user.mention}.")
 
-  @discord.ui.button(label="Ping Staff", style=discord.ButtonStyle.primary, emoji="🔔", custom_id="nebula_ticket_ping_staff")
-  async def ping_staff(self, interaction: discord.Interaction, button: discord.ui.Button):
+  async def ping_staff(self, interaction: discord.Interaction):
     try:
       # Acknowledge immediately to prevent Discord interaction timeouts.
       await interaction.response.defer(ephemeral=True, thinking=True)
@@ -808,8 +863,7 @@ class TicketControlView(discord.ui.View):
       except discord.HTTPException:
         pass
 
-  @discord.ui.button(label="Add Member", style=discord.ButtonStyle.secondary, emoji="👥", custom_id="nebula_ticket_add_member")
-  async def add_member(self, interaction: discord.Interaction, button: discord.ui.Button):
+  async def add_member(self, interaction: discord.Interaction):
     row = database.db.execute("SELECT owner_id FROM tickets WHERE channel_id=?", (interaction.channel.id,)).fetchone()
     if not row:
       return await interaction.response.send_message("This is not a registered ticket.", ephemeral=True)
@@ -835,8 +889,7 @@ class TicketControlView(discord.ui.View):
       ephemeral=True
     )
 
-  @discord.ui.button(label="Rename", style=discord.ButtonStyle.secondary, emoji="✏️", custom_id="nebula_ticket_rename")
-  async def rename(self, interaction: discord.Interaction, button: discord.ui.Button):
+  async def rename(self, interaction: discord.Interaction):
     row = database.db.execute("SELECT owner_id FROM tickets WHERE channel_id=?", (interaction.channel.id,)).fetchone()
     if not row:
       return await interaction.response.send_message("This is not a registered ticket.", ephemeral=True)
@@ -844,8 +897,7 @@ class TicketControlView(discord.ui.View):
       return await interaction.response.send_message("Only the ticket owner or staff can rename this ticket.", ephemeral=True)
     await interaction.response.send_modal(TicketRenameModal(interaction.channel))
 
-  @discord.ui.button(label="Summary", style=discord.ButtonStyle.primary, emoji="📋", custom_id="nebula_ticket_summary")
-  async def summary(self, interaction: discord.Interaction, button: discord.ui.Button):
+  async def summary(self, interaction: discord.Interaction):
     row = database.db.execute("SELECT owner_id,kind FROM tickets WHERE channel_id=?", (interaction.channel.id,)).fetchone()
     if not row:
       return await interaction.response.send_message("This is not a registered ticket.", ephemeral=True)
@@ -861,25 +913,25 @@ class TicketControlView(discord.ui.View):
           transcript_lines.append(f"{m.author.display_name}: {text[:220]}")
       if not transcript_lines:
         return await interaction.followup.send("No text messages found to summarize yet.", ephemeral=True)
-      from cogs.ai_assistant import _generate_ai_writer_text, _sanitize_ai_error_text
+      from cogs.ai_assistant import TicketAISummaryLayoutView, _generate_ai_writer_text
       summary_text = await _generate_ai_writer_text(
         interaction.guild,
         "\n".join(transcript_lines[-35:]),
         "Summarize this Discord support/shop ticket concisely in 3-5 bullet points for staff joining late. Do not invent facts or prices.",
         max_tokens=300,
       )
-      embed = discord.Embed(
-        title="📋 Ticket Summary",
-        description=summary_text[:3500],
-        colour=_theme_colour("accent_primary"),
+      summary_view = TicketAISummaryLayoutView(
+        channel_name=getattr(interaction.channel, "name", "ticket"),
+        summary_text=summary_text,
+        kind=str(row[1]),
+        channel_id=interaction.channel.id,
       )
-      await interaction.followup.send(embed=embed, ephemeral=True)
+      await interaction.followup.send(view=summary_view, ephemeral=True)
     except Exception as exc:
       from cogs.ai_assistant import _sanitize_ai_error_text
       await interaction.followup.send(f"⚠️ Couldn't summarize this ticket right now: `{_sanitize_ai_error_text(str(exc), max_len=200)}`", ephemeral=True)
 
-  @discord.ui.button(label="Lock / Unlock", style=discord.ButtonStyle.secondary, emoji="🔐", custom_id="nebula_ticket_lock_toggle")
-  async def lock_toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
+  async def lock_toggle(self, interaction: discord.Interaction):
     row = database.db.execute("SELECT owner_id FROM tickets WHERE channel_id=?", (interaction.channel.id,)).fetchone()
     if not row:
       return await interaction.response.send_message("This is not a registered ticket.", ephemeral=True)
@@ -899,8 +951,7 @@ class TicketControlView(discord.ui.View):
     except discord.HTTPException:
       await interaction.response.send_message("⚠️ Couldn't update ticket permissions.", ephemeral=True)
 
-  @discord.ui.button(label="Close", style=discord.ButtonStyle.danger, emoji="🔒", custom_id="nebula_ticket_close")
-  async def close(self, interaction: discord.Interaction, button: discord.ui.Button):
+  async def close(self, interaction: discord.Interaction):
     row = database.db.execute("SELECT owner_id FROM tickets WHERE channel_id=?", (interaction.channel.id,)).fetchone()
     if not row:
       return await interaction.response.send_message("This is not a registered ticket.", ephemeral=True)
@@ -1536,16 +1587,18 @@ async def create_ticket_from_command(ctx, kind: str):
         (channel.id, guild.id, ctx.author.id, kind))
   database.db.commit()
   try:
-    embed_colour = discord.Colour(int(colour, 16))
+    embed_colour_int = int(colour, 16)
   except (TypeError, ValueError):
-    embed_colour = _theme_colour("accent_primary")
+    embed_colour_int = NEBULA_TICKET_ACCENT_INT
   ticket_guidance = {
     "buy": "Please share the product/service you want, your budget, and any preferences. Our sales team will help you with availability and pricing.",
     "sell": "Please provide the item/service you are offering, your asking price, stock, and delivery details. Our team will review your offer.",
     "middleman": "Please clearly explain the trade, both traders, items, and total value. Wait for the middleman to confirm the process before proceeding.",
     "support": "Please explain your issue clearly and include your order ID if you have one. Our support team will review it and guide you.",
   }
-  embed = discord.Embed(
+  ping = " ".join(role.mention for role in ticket_ping_roles)
+  welcome_view = TicketControlView(
+    order_ticket=False,
     title=f"📩 {kind.title()} Ticket — Welcome!",
     description=(
       f"Welcome {ctx.author.mention}! Your **{kind.title()}** ticket has been created.\n\n"
@@ -1555,12 +1608,13 @@ async def create_ticket_from_command(ctx, kind: str):
       "• Keep all discussion and proofs inside this ticket.\n"
       "• Do not spam ping staff.\n"
       "• Never share passwords or sensitive account information."
-    ), colour=embed_colour, timestamp=discord.utils.utcnow()
+    ),
+    footer="Nebula Shop • Safe & Trusted Trading",
+    ping_text=f"{ctx.author.mention} {ping}".strip(),
+    accent_colour=embed_colour_int,
   )
-  embed.set_footer(text="Nebula Shop • Safe & Trusted Trading")
-  ping = " ".join(role.mention for role in ticket_ping_roles)
   await channel.send(
-    content=f"{ctx.author.mention} {ping}".strip(), embed=embed, view=TicketControlView(),
+    view=welcome_view,
     allowed_mentions=discord.AllowedMentions(users=True, roles=ticket_ping_roles, everyone=False)
   )
   await ctx.reply(f"✅ Created your {kind} ticket: {channel.mention}",
