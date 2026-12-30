@@ -1910,81 +1910,30 @@ async def _send_ai_command_reply(
   show_actions: bool = True,
   is_error: bool = False,
 ) -> None:
-  """Reply to $ai / /ai using Components V2 LayoutView while keeping pings & formatting clean."""
+  """Reply to $ai / /ai in classic plain-text style while preserving mentions and formatting."""
   allow_owner_ping = _is_owner_identity_query(query_text)
   clean_text = _normalize_ai_owner_mention(content, allow_owner_ping)
   is_prefix_reply = ctx.interaction is None and getattr(ctx, "message", None) is not None
-  ping_text = "" if is_prefix_reply else ctx.author.mention
-  accent = NEBULA_DANGER_INT if is_error else NEBULA_ACCENT_INT
-  chunks = _split_ai_discord_message(
-    clean_text,
-    first_limit=max(200, 3650 - len(ping_text)),
-    next_limit=3750,
-  )
-  ch_id = getattr(getattr(ctx, "channel", None), "id", None)
-  guild_id = getattr(getattr(ctx, "guild", None), "id", None)
-  author_id = getattr(getattr(ctx, "author", None), "id", None)
-  footer_base = (
-    f"Nebula Manager AI • Part 1/{len(chunks)}"
-    if len(chunks) > 1
-    else "Nebula Manager • AI Assistant"
-  )
-  primary_view = AIResponseLayoutView(
-    chunks[0],
-    author_id=author_id,
-    guild_id=guild_id,
-    channel_id=ch_id,
-    question=query_text,
-    reply_context=reply_context,
-    image_parts=image_parts,
-    ping_text=ping_text,
-    footer_text=footer_base,
-    accent_colour=accent,
-    show_actions=(show_actions and not is_error),
-  )
-
   if is_prefix_reply:
+    chunks = _split_ai_discord_message(clean_text, first_limit=1950, next_limit=1950)
     reply_mentions = _build_ai_allowed_mentions(allow_owner_ping=allow_owner_ping)
     try:
-      await ctx.reply(view=primary_view, mention_author=True, allowed_mentions=reply_mentions)
-      for idx, extra in enumerate(chunks[1:], start=2):
-        extra_view = AIResponseLayoutView(
-          extra,
-          footer_text=f"Nebula Manager AI • Part {idx}/{len(chunks)}",
-          accent_colour=accent,
-          show_actions=False,
-        )
-        await ctx.send(view=extra_view, allowed_mentions=discord.AllowedMentions.none())
+      await ctx.reply(chunks[0], mention_author=True, allowed_mentions=reply_mentions)
+      for extra in chunks[1:]:
+        await ctx.send(extra, allowed_mentions=discord.AllowedMentions.none())
       return
     except discord.HTTPException:
       pass
-
-  # Slash responses (/ai) and deleted-message fallbacks put the user mention in TextDisplay.
-  slash_view = AIResponseLayoutView(
-    chunks[0],
-    author_id=author_id,
-    guild_id=guild_id,
-    channel_id=ch_id,
-    question=query_text,
-    reply_context=reply_context,
-    image_parts=image_parts,
-    ping_text=ctx.author.mention,
-    footer_text=footer_base,
-    accent_colour=accent,
-    show_actions=(show_actions and not is_error),
-  )
+  # Slash responses (/ai) and deleted-message fallbacks have no chat reference,
+  # so mention only ctx.author (and owner if owner-identity query) via explicit whitelist.
+  prefix = f"{ctx.author.mention}\n" if "\n" in clean_text else f"{ctx.author.mention} "
+  chunks = _split_ai_discord_message(clean_text, first_limit=max(200, 1950 - len(prefix)), next_limit=1950)
   author_only_mentions = _build_ai_allowed_mentions(
     allow_owner_ping=allow_owner_ping, ping_user=ctx.author
   )
-  await ctx.send(view=slash_view, allowed_mentions=author_only_mentions)
-  for idx, extra in enumerate(chunks[1:], start=2):
-    extra_view = AIResponseLayoutView(
-      extra,
-      footer_text=f"Nebula Manager AI • Part {idx}/{len(chunks)}",
-      accent_colour=accent,
-      show_actions=False,
-    )
-    await ctx.send(view=extra_view, allowed_mentions=discord.AllowedMentions.none())
+  await ctx.send(prefix + chunks[0], allowed_mentions=author_only_mentions)
+  for extra in chunks[1:]:
+    await ctx.send(extra, allowed_mentions=discord.AllowedMentions.none())
 
 class AIAssistantCog(commands.Cog):
     """Gemini-powered AI assistant, chat triggers, tool actions, and AI writers."""

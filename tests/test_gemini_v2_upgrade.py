@@ -279,7 +279,7 @@ def test_components_v2_ai_response_and_summary_cards(v2_bot, monkeypatch):
         assert summary_view.content_length() <= 4000
         assert _find_containers(summary_view)[0].accent_colour == 0x8B5CF6
 
-        # Verify _send_ai_command_reply sends view= ONLY (never content= or embed=)
+        # Verify _send_ai_command_reply sends classic plain text chunks (no V2 card/embed/view)
         ctx = MagicMock()
         ctx.interaction = None
         ctx.message = MagicMock()
@@ -288,17 +288,15 @@ def test_components_v2_ai_response_and_summary_cards(v2_bot, monkeypatch):
         ctx.guild = SimpleNamespace(id=1516498288239706212)
         ctx.reply = AsyncMock()
         ctx.send = AsyncMock()
-        await ai_assistant._send_ai_command_reply(ctx, "A" * 4500, query_text="long")
+        await ai_assistant._send_ai_command_reply(ctx, "A" * 2500, query_text="long")
         assert ctx.reply.called
-        r_kwargs = ctx.reply.call_args.kwargs
-        assert "view" in r_kwargs and isinstance(r_kwargs["view"], ai_assistant.AIResponseLayoutView)
-        assert "content" not in r_kwargs and "embed" not in r_kwargs and "embeds" not in r_kwargs
-        assert r_kwargs["view"].content_length() <= 4000
+        r_args, r_kwargs = ctx.reply.call_args.args, ctx.reply.call_args.kwargs
+        assert isinstance(r_args[0], str) and len(r_args[0]) <= 1950
+        assert "view" not in r_kwargs and "embed" not in r_kwargs and "embeds" not in r_kwargs
         assert ctx.send.called
-        s_kwargs = ctx.send.call_args.kwargs
-        assert "view" in s_kwargs and isinstance(s_kwargs["view"], ai_assistant.AIResponseLayoutView)
-        assert "content" not in s_kwargs and "embed" not in s_kwargs
-        assert s_kwargs["view"].content_length() <= 4000
+        s_args, s_kwargs = ctx.send.call_args.args, ctx.send.call_args.kwargs
+        assert isinstance(s_args[0], str) and len(s_args[0]) <= 1950
+        assert "view" not in s_kwargs and "embed" not in s_kwargs
 
     asyncio.run(_exercise())
 
