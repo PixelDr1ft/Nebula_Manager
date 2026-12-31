@@ -280,15 +280,16 @@ def _rank_gemini_models(available_models: list[str], tier: str = "fast") -> list
     is_thinking = 1 if "thinking" in lowered else 0
     is_alias = 1 if lowered.endswith(("-latest", "-001", "-002")) else 0
     if tier == "strong":
+      # Try strongest fast model first, with rock-solid flash-lite right behind for instant failover on spikes.
       if lowered == STRONG_GEMINI_MODEL:
         tier_rank = 0
-      elif lowered == "gemini-3.6-flash":
-        tier_rank = 1
-      elif lowered == "gemini-3.5-flash":
-        tier_rank = 2
-      elif lowered == "gemini-helium":
-        tier_rank = 3
       elif lowered == PREFERRED_GEMINI_MODEL:
+        tier_rank = 1
+      elif lowered == "gemini-helium":
+        tier_rank = 2
+      elif lowered == "gemini-3.6-flash":
+        tier_rank = 3
+      elif lowered == "gemini-3.5-flash":
         tier_rank = 4
       elif "flash" in lowered:
         tier_rank = 5
@@ -1585,11 +1586,15 @@ async def _run_ai_completion(
     while attempt <= AI_TRANSIENT_MAX_ATTEMPTS:
       try:
         config = genai_types.GenerateContentConfig(**config_kwargs)
-        response = await client.models.generate_content(
+        gen_coro = client.models.generate_content(
           model=model_name,
           contents=contents,
           config=config,
         )
+        if model_tier == "strong" and has_next_model:
+          response = await asyncio.wait_for(gen_coro, timeout=8.0)
+        else:
+          response = await gen_coro
         elapsed_ms = (time.perf_counter() - request_started) * 1000.0
         if not explicit_model:
           _ai_resolved_models_by_tier[(client_key, model_tier)] = model_name
@@ -1714,9 +1719,9 @@ async def _run_ai_completion(
               "Check your API quota/rate limits or try again later."
             )
 
-        if status_code in {408, 504} and has_next_model:
+        if (status_code in {408, 500, 502, 503, 504} or is_conn_timeout) and has_next_model:
           print(
-            f"[AI FALLBACK] status={status_code} model={model_name} "
+            f"[AI FALLBACK] status={status_code or type(exc).__name__} model={model_name} "
             f"switching_to={candidate_models[model_index + 1]} response={safe_details}"
           )
           break
