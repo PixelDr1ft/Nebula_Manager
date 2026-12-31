@@ -1,21 +1,24 @@
 # Nebula Manager — Phase 4 QA Baseline Audit
 
-- **Source:** `bot.py`
-- **Total Commands:** 236 (114 prefix, 98 hybrid, 24 slash)
-- **Event Handlers:** 5
-- **UI Views & Modals:** 29
-- **Background Tasks:** 8
-- **SQLite Tables:** 69
+- **Source:** `Nebula_manager.py`
+- **Total Commands:** 253 (131 prefix, 98 hybrid, 24 slash)
+- **Event Handlers:** 6
+- **UI Views & Modals:** 42
+- **Background Tasks:** 10
+- **SQLite Tables:** 74
 
 ## Events
-- `on_message` (line 12609)
-- `on_raw_reaction_add` (line 12980)
-- `on_raw_reaction_remove` (line 13009)
-- `on_ready` (line 14093)
-- `on_command_error` (line 14192)
+- `on_message` (line 1513)
+- `on_ready` (line 1903)
+- `on_command_error` (line 1981)
+- `on_guild_join` (line 2263)
+- `on_raw_reaction_add` (line 3777)
+- `on_raw_reaction_remove` (line 3805)
 
 ## Background Tasks
 - `_prewarm_gemini_models(`
+- `_send_startup_health_embed(`
+- `auto_backup_worker(`
 - `autoreset_worker(`
 - `close_after_duration(`
 - `dashboard_heartbeat_worker(`
@@ -25,45 +28,58 @@
 - `ticket_inactivity_worker(`
 
 ## UI Views & Modals
-- `LTCWalletView` (discord.ui.View, line 2395)
-- `NumberedPollView` (discord.ui.View, line 2844)
-- `OrderStaffActionView` (discord.ui.View, line 3244)
-- `OrderTransferSelectView` (discord.ui.View, line 3424)
-- `OrderTransferDecisionView` (discord.ui.View, line 3468)
-- `OrderDetailsModal` (discord.ui.Modal, line 3525)
-- `OrderPanelView` (discord.ui.View, line 3633)
-- `NebulaPublicOrderPanel` (discord.ui.View, line 3863)
-- `HelpCommandSearchModal` (discord.ui.Modal, line 4286)
-- `HelpCommandSelectView` (discord.ui.View, line 4351)
-- `LegacyEmbedPager` (discord.ui.View, line 4467)
-- `HelpPager` (discord.ui.View, line 4510)
-- `OrderFollowupPingStaffView` (discord.ui.View, line 5108)
-- `OrderFollowupView` (discord.ui.View, line 5142)
-- `GiveawayView` (discord.ui.View, line 5677)
-- `TicketRequestModal` (discord.ui.Modal, line 7410)
-- `TicketPanelView` (discord.ui.View, line 7509)
-- `ExchangeDirectionView` (discord.ui.View, line 7525)
-- `MiddlemanTraderSelectView` (discord.ui.View, line 7589)
-- `TicketAddMemberView` (discord.ui.View, line 7864)
-- `TicketRenameModal` (discord.ui.Modal, line 7870)
-- `TicketControlView` (discord.ui.View, line 7898)
-- `TicketCloseCountdownView` (discord.ui.View, line 8278)
-- `TicketInactivityView` (discord.ui.View, line 8522)
-- `ReactionCheckView` (discord.ui.View, line 12378)
-- `TicTacToeView` (discord.ui.View, line 13473)
-- `TicTacToeDrawResponse` (discord.ui.View, line 13820)
-- `TicTacToeLobby` (discord.ui.View, line 13848)
-- `TicTacToeChallenge` (discord.ui.View, line 13897)
+- `HelpCommandSearchModal` (discord.ui.Modal, line 564)
+- `HelpCommandSelectView` (discord.ui.View, line 628)
+- `LegacyEmbedPager` (discord.ui.View, line 743)
+- `HelpPager` (discord.ui.View, line 784)
+- `AIResponseLayoutView` (discord.ui.LayoutView, line 1736)
+- `TicketAISummaryLayoutView` (discord.ui.LayoutView, line 1875)
+- `UserInfoView` (discord.ui.View, line 33)
+- `AuditLogPagerView` (discord.ui.View, line 149)
+- `HealthRefreshView` (discord.ui.View, line 365)
+- `ActivityLeaderboardView` (discord.ui.View, line 473)
+- `NumberedPollView` (discord.ui.View, line 28)
+- `GiveawayView` (discord.ui.View, line 287)
+- `TicTacToeView` (discord.ui.View, line 557)
+- `TicTacToeDrawResponse` (discord.ui.View, line 899)
+- `TicTacToeLobby` (discord.ui.View, line 926)
+- `TicTacToeChallenge` (discord.ui.View, line 974)
+- `LTCWalletView` (discord.ui.View, line 115)
+- `ModListPagerView` (discord.ui.View, line 441)
+- `SnipePagerView` (discord.ui.View, line 576)
+- `SnipeAllPagerView` (discord.ui.View, line 811)
+- `EditSnipePagerView` (discord.ui.View, line 908)
+- `RemindersView` (discord.ui.View, line 1019)
+- `ReactionCheckView` (discord.ui.View, line 1257)
+- `OrderStaffActionView` (discord.ui.LayoutView, line 109)
+- `OrderTransferSelectView` (discord.ui.View, line 463)
+- `OrderTransferDecisionView` (discord.ui.View, line 506)
+- `OrderDetailsModal` (discord.ui.Modal, line 569)
+- `OrderPanelView` (discord.ui.View, line 677)
+- `NebulaPublicOrderPanel` (discord.ui.View, line 773)
+- `OrderListPagerView` (discord.ui.View, line 806)
+- `MyOrdersPagerView` (discord.ui.View, line 925)
+- `OrderFollowupPingStaffView` (discord.ui.View, line 1060)
+- `OrderFollowupView` (discord.ui.View, line 1093)
+- `TicketRequestModal` (discord.ui.Modal, line 167)
+- `TicketPanelView` (discord.ui.View, line 265)
+- `ExchangeDirectionView` (discord.ui.View, line 280)
+- `MiddlemanTraderSelectView` (discord.ui.View, line 341)
+- `TicketAddMemberView` (discord.ui.View, line 603)
+- `TicketRenameModal` (discord.ui.Modal, line 608)
+- `TicketControlView` (discord.ui.LayoutView, line 638)
+- `TicketCloseCountdownView` (discord.ui.View, line 1193)
+- `TicketInactivityView` (discord.ui.View, line 1450)
 
 ## SQLite Tables
-`action_log_channels`, `active_polls`, `afk_status`, `ai_disabled_targets`, `ai_settings`, `autoreactors`, `autoresets`, `autoresponders`, `blocked_terms`, `bot_log_channels`, `command_roles`, `command_usage_stats`, `custom_command_aliases`, `edited_message_cache`, `giveaway_entries`, `giveaways`, `guild_settings`, `litecoin_addresses`, `lockdown_snapshots`, `locked_commands`, `mass_vacation_snapshots`, `moderator_action_stats`, `nebula_audit_events`, `number_guess_cooldowns`, `number_guess_daily`, `number_guess_games`, `number_guess_points`, `number_guess_scores`, `number_guess_wins`, `order_dm_preferences`, `order_feedback`, `order_ticket_staff`, `order_transfers`, `poll_votes`, `reaction_roles`, `reminders`, `restock_history`, `restock_role_settings`, `restock_settings`, `role_messages`, `shop_blacklist`, `shop_inventory`, `shop_orders`, `shop_payments`, `shop_promo_rules`, `sticky_messages`, `stupid_messages`, `suggestion_settings`, `tempbans`, `temporary_roles`, `ticket_activity`, `ticket_alert_history`, `ticket_banners`, `ticket_config`, `ticket_feedback`, `ticket_hold`, `ticket_kind_categories`, `ticket_ping_cooldowns`, `ticket_ping_roles`, `ticket_settings`, `ticket_staff_activity`, `ticket_staff_performance_events`, `ticket_staff_performance_settings`, `tickets`, `ttt_player_stats`, `ttt_settings`, `ultraimmune_roles`, `vacation_snapshots`, `welcome_preferences`
+`action_log_channels`, `active_polls`, `activity_config`, `activity_roles`, `activity_stats`, `afk_status`, `ai_chat_history`, `ai_disabled_targets`, `ai_settings`, `autoreactors`, `autoresets`, `autoresponders`, `blocked_terms`, `bot_log_channels`, `command_roles`, `command_usage_stats`, `custom_command_aliases`, `edited_message_cache`, `error_alert_config`, `giveaway_entries`, `giveaways`, `guild_settings`, `litecoin_addresses`, `lockdown_snapshots`, `locked_commands`, `mass_vacation_snapshots`, `moderator_action_stats`, `nebula_audit_events`, `number_guess_cooldowns`, `number_guess_daily`, `number_guess_games`, `number_guess_points`, `number_guess_scores`, `number_guess_wins`, `order_dm_preferences`, `order_feedback`, `order_ticket_staff`, `order_transfers`, `poll_votes`, `reaction_roles`, `reminders`, `restock_history`, `restock_role_settings`, `restock_settings`, `role_messages`, `shop_blacklist`, `shop_inventory`, `shop_orders`, `shop_payments`, `shop_promo_rules`, `sticky_messages`, `stupid_messages`, `suggestion_settings`, `tempbans`, `temporary_roles`, `ticket_activity`, `ticket_alert_history`, `ticket_banners`, `ticket_config`, `ticket_feedback`, `ticket_hold`, `ticket_kind_categories`, `ticket_ping_cooldowns`, `ticket_ping_roles`, `ticket_settings`, `ticket_staff_activity`, `ticket_staff_performance_events`, `ticket_staff_performance_settings`, `tickets`, `ttt_player_stats`, `ttt_settings`, `ultraimmune_roles`, `vacation_snapshots`, `welcome_preferences`
 
-## Command Inventory (236)
+## Command Inventory (253)
 | Name | Type | Aliases | Params | Permission | Category |
 |---|---|---|---|---|---|
 | `addy` | hybrid | - | member | `use_application_commands` | 💰 Litecoin |
 | `afk` | hybrid | - | reason | `use_application_commands` | Uncategorized |
-| `ai` | hybrid | - | question | `use_application_commands` | 🎮 Games & Community |
+| `ai` | hybrid | - | question, image | `use_application_commands` | 🎮 Games & Community |
 | `aioff` | hybrid | - | target | `administrator` | ⚙️ Automation & Setup |
 | `aion` | hybrid | - | target | `administrator` | ⚙️ Automation & Setup |
 | `aistatus` | hybrid | - | - | `manage_guild` | ⚙️ Automation & Setup |
@@ -159,7 +175,14 @@
 | `unsticky` | hybrid | - | - | `manage_messages` | ⚙️ Automation & Setup |
 | `uptime` | hybrid | - | - | `use_application_commands` | Uncategorized |
 | `userinfo` | hybrid | - | member | `use_application_commands` | 🛠️ Utility & Info |
+| `activity` | prefix | rank | member | `use_application_commands` | Uncategorized |
+| `activityoff` | prefix | - | - | `use_application_commands` | Uncategorized |
+| `activityon` | prefix | - | - | `use_application_commands` | Uncategorized |
+| `activityrole` | prefix | - | min_xp, role | `use_application_commands` | Uncategorized |
+| `activitysetup` | prefix | - | - | `use_application_commands` | Uncategorized |
+| `activitytop` | prefix | actlb | - | `use_application_commands` | Uncategorized |
 | `add` | prefix | - | member | `manage_channels` | 🎟️ Tickets |
+| `aireset` | prefix | forgetai | - | `use_application_commands` | Uncategorized |
 | `alert` | prefix | - | message | `manage_channels` | Uncategorized |
 | `alertlog` | prefix | - | - | `manage_channels` | 📊 Logging & Analytics |
 | `alertstats` | prefix | - | - | `manage_channels` | 📊 Logging & Analytics |
@@ -176,16 +199,22 @@
 | `botstatus` | prefix | - | - | `use_application_commands` | ⚙️ Automation & Setup |
 | `brandname` | prefix | - | name | `use_application_commands` | ⚙️ Automation & Setup |
 | `commandroles` | prefix | - | command_name | `manage_guild` | Uncategorized |
+| `convert` | prefix | - | expression | `use_application_commands` | Uncategorized |
 | `deafen` | prefix | - | member | `deafen_members` | Uncategorized |
 | `dmorderstatus` | prefix | - | - | `use_application_commands` | 🛒 Shop & Orders |
 | `embedai` | prefix | - | prompt | `manage_messages` | 🎮 Games & Community |
+| `erroralert` | prefix | - | - | `use_application_commands` | Uncategorized |
+| `erroralertoff` | prefix | - | - | `use_application_commands` | Uncategorized |
+| `erroralerton` | prefix | - | - | `use_application_commands` | Uncategorized |
 | `footertext` | prefix | - | text_value | `use_application_commands` | ⚙️ Automation & Setup |
 | `forceon` | prefix | botstart | - | `administrator` | Uncategorized |
 | `forcestop` | prefix | - | - | `administrator` | Uncategorized |
 | `guessdaily` | prefix | - | - | `use_application_commands` | 🎮 Games & Community |
+| `health` | prefix | - | - | `use_application_commands` | Uncategorized |
 | `hide` | prefix | - | - | `manage_channels` | Uncategorized |
 | `hold` | prefix | - | - | `manage_channels` | 🎟️ Tickets |
 | `kick` | prefix | - | member, reason | `kick_members` | 🛡️ Moderation |
+| `leaveserver` | prefix | - | server_id | `use_application_commands` | Uncategorized |
 | `lockdown` | prefix | - | - | `manage_guild` | Uncategorized |
 | `modchannel` | prefix | - | channel | `manage_guild` | 📊 Logging & Analytics |
 | `modlog` | prefix | - | channel | `use_application_commands` | ⚙️ Automation & Setup |
@@ -226,10 +255,14 @@
 | `rolecompare` | prefix | - | role1, role2 | `manage_guild` | Uncategorized |
 | `roleperms` | prefix | - | role | `manage_guild` | Uncategorized |
 | `sayai` | prefix | - | prompt | `manage_messages` | 🎮 Games & Community |
+| `serverinvite` | prefix | - | server_id | `use_application_commands` | Uncategorized |
+| `servers` | prefix | guilds | - | `use_application_commands` | Uncategorized |
 | `setlogchannel` | prefix | - | kind, channel | `use_application_commands` | ⚙️ Automation & Setup |
 | `setorderpriority` | prefix | - | order_id, priority | `use_application_commands` | 🛒 Shop & Orders |
 | `shophealthai` | prefix | - | - | `manage_guild` | 🛒 Shop & Orders |
 | `slowmodeoff` | prefix | - | - | `manage_channels` | Uncategorized |
+| `snipeall` | prefix | - | user | `use_application_commands` | Uncategorized |
+| `snipeuser` | prefix | su | user, index | `use_application_commands` | Uncategorized |
 | `softban` | prefix | - | member, reason | `ban_members` | Uncategorized |
 | `spam` | prefix | - | count, message | `administrator` | 🎮 Games & Community |
 | `spamstop` | prefix | - | - | `use_application_commands` | Uncategorized |

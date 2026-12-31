@@ -15,14 +15,23 @@ REPORT_DIR.mkdir(exist_ok=True)
 
 
 def build_full_inventory() -> dict:
-    src = BOT_PY.read_text(encoding="utf-8")
-    tree = ast.parse(src)
+    source_files = [
+        REPO_ROOT / "Nebula_manager.py",
+        REPO_ROOT / "bot.py",
+        REPO_ROOT / "database.py",
+        REPO_ROOT / "theme.py",
+        *sorted((REPO_ROOT / "cogs").glob("*.py")),
+    ]
+    source_files = [p for p in source_files if p.is_file()]
+    src = "\n".join(p.read_text(encoding="utf-8") for p in source_files)
+    trees = [ast.parse(p.read_text(encoding="utf-8")) for p in source_files]
     baseline = json.loads(BASELINE_JSON.read_text(encoding="utf-8"))
 
     workers = []
     cooldowns = {}
     owner_checks = []
-    for node in ast.walk(tree):
+    for tree in trees:
+      for node in ast.walk(tree):
         if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
             if node.name.endswith("_worker"):
                 workers.append({"name": node.name, "lineno": node.lineno})

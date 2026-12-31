@@ -22,11 +22,10 @@ MASTER_JSON = REPO_ROOT / "qa_reports" / "master_inventory.json"
 REPORT_DIR = REPO_ROOT / "qa_reports"
 REPORT_DIR.mkdir(exist_ok=True)
 
-if not MASTER_JSON.is_file():
-    import sys
-    sys.path.insert(0, str(REPO_ROOT / "qa"))
-    import exhaustive_inventory
-    exhaustive_inventory.build_master_inventory()
+import sys
+sys.path.insert(0, str(REPO_ROOT / "qa"))
+import exhaustive_inventory
+exhaustive_inventory.build_master_inventory()
 
 _MASTER = json.loads(MASTER_JSON.read_text(encoding="utf-8"))
 ALL_UI_COMPONENTS = _MASTER["ui_components"]
@@ -147,7 +146,14 @@ def test_workers_and_background_tasks_async(audit_bot_mod):
     for w in ALL_WORKERS:
         fn = getattr(audit_bot_mod, w["name"], None)
         assert fn is not None and inspect.iscoroutinefunction(fn)
-    src = BOT_PY.read_text(encoding="utf-8")
+    src_files = [
+        BOT_PY,
+        REPO_ROOT / "bot.py",
+        REPO_ROOT / "database.py",
+        REPO_ROOT / "theme.py",
+        *sorted((REPO_ROOT / "cogs").glob("*.py")),
+    ]
+    src = "\n".join(p.read_text(encoding="utf-8") for p in src_files)
     for t in ALL_TASKS:
         raw_name = t["name"].split("(")[0].strip()
         if "." not in raw_name and hasattr(audit_bot_mod, raw_name):

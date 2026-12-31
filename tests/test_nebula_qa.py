@@ -58,7 +58,15 @@ def bot_mod(tmp_path_factory):
 
 
 def test_syntax_and_no_undefined_top_level_names():
-    py_compile.compile(str(BOT_PY), doraise=True)
+    all_sources = [
+        BOT_PY,
+        REPO_ROOT / "bot.py",
+        REPO_ROOT / "database.py",
+        REPO_ROOT / "theme.py",
+        *sorted((REPO_ROOT / "cogs").glob("*.py")),
+    ]
+    for src_path in all_sources:
+        py_compile.compile(str(src_path), doraise=True)
     src = BOT_PY.read_text(encoding="utf-8")
     tree = ast.parse(src)
     defined = set(dir(builtins))
@@ -152,16 +160,24 @@ def test_no_hardcoded_secrets_in_repository():
         r"sk-[A-Za-z0-9_\-]{20,}",
         r"(?:ghp_|github_pat_)[A-Za-z0-9_]{20,}",
     ]
-    for py_file in [BOT_PY, *(REPO_ROOT / "qa").glob("*.py")]:
+    source_paths = [
+        BOT_PY,
+        REPO_ROOT / "bot.py",
+        REPO_ROOT / "database.py",
+        REPO_ROOT / "theme.py",
+        *sorted((REPO_ROOT / "cogs").glob("*.py")),
+        *(REPO_ROOT / "qa").glob("*.py"),
+    ]
+    for py_file in source_paths:
         txt = py_file.read_text(encoding="utf-8")
         for pat in patterns:
             assert not re.search(pat, txt), f"Potential secret found in {py_file.name}"
 
 
 def test_bot_gemini_model_is_current(bot_mod):
-    assert bot_mod.GEMINI_OPENAI_BASE_URL == "https://generativelanguage.googleapis.com/v1beta/openai/"
+    assert bot_mod.GEMINI_API_BASE_URL == "https://generativelanguage.googleapis.com/"
     assert bot_mod.PREFERRED_GEMINI_MODEL == "gemini-3.5-flash-lite", (
-        f"Nebula_manager.py:10511 PREFERRED_GEMINI_MODEL={bot_mod.PREFERRED_GEMINI_MODEL!r} "
+        f"cogs/ai_assistant.py PREFERRED_GEMINI_MODEL={bot_mod.PREFERRED_GEMINI_MODEL!r} "
         "(expected 'gemini-3.5-flash-lite')"
     )
 
@@ -176,8 +192,9 @@ def test_ai_repair_rollback_and_policy_guard(tmp_path):
     # 2. Verify rollback guard detects command removal & syntax errors in an isolated copy
     import py_compile
 
-    copy_bot = tmp_path / "Nebula_manager.py"
-    original = BOT_PY.read_text(encoding="utf-8")
+    bot_core_py = REPO_ROOT / "bot.py"
+    copy_bot = tmp_path / "bot.py"
+    original = bot_core_py.read_text(encoding="utf-8")
     mutated = original.replace("async def help(", "async def help_renamed(", 1)
     assert mutated != original
     copy_bot.write_text(mutated, encoding="utf-8")
@@ -262,7 +279,7 @@ def test_repeated_execution_and_timeout_configs(bot_mod):
 def test_gemini_discovery_http400_fallback_and_key_redaction(bot_mod):
     """Verify non-key HTTP 400 on models.list falls back to configured model, API_KEY_INVALID fails clearly, and secrets are redacted."""
     from unittest.mock import AsyncMock, MagicMock
-    from openai import BadRequestError
+    from google.genai.errors import ClientError
 
     # 1. Secret redaction check
     sanitized = bot_mod._sanitize_ai_error_text("Error with AIzaFakeSecretKey1234567890abcd and sk-FakeKey1234567890abcd")
@@ -270,34 +287,25 @@ def test_gemini_discovery_http400_fallback_and_key_redaction(bot_mod):
     assert "sk-FakeKey" not in sanitized
 
     # 2. Non-key HTTP 400 on models.list -> falls back cleanly
-    resp_400 = MagicMock()
-    resp_400.status_code = 400
-    resp_400.headers = {}
-    resp_400.request = MagicMock()
     fake_client = MagicMock()
     fake_client.models.list = AsyncMock(
-        side_effect=BadRequestError("Bad Request", response=resp_400, body={"error": {"message": "Unsupported model list parameter"}})
+        side_effect=ClientError(400, {"error": {"message": "Unsupported model list parameter"}})
     )
     bot_mod._ai_available_models.clear()
     candidates = asyncio.run(
         bot_mod._resolve_gemini_candidate_models(
             fake_client,
-            ("k1", bot_mod.GEMINI_OPENAI_BASE_URL),
-            bot_mod.GEMINI_OPENAI_BASE_URL,
+            ("k1", bot_mod.GEMINI_API_BASE_URL),
+            bot_mod.GEMINI_API_BASE_URL,
         )
     )
     assert candidates[0] == "gemini-3.5-flash-lite"
 
     # 3. API_KEY_INVALID HTTP 400 -> raises clear AIUserFacingError
-    resp_bad_key = MagicMock()
-    resp_bad_key.status_code = 400
-    resp_bad_key.headers = {}
-    resp_bad_key.request = MagicMock()
     fake_client.models.list = AsyncMock(
-        side_effect=BadRequestError(
-            "API_KEY_INVALID",
-            response=resp_bad_key,
-            body={"error": {"status": "INVALID_ARGUMENT", "message": "API key not valid. Please pass a valid API key."}},
+        side_effect=ClientError(
+            400,
+            {"error": {"status": "INVALID_ARGUMENT", "message": "API key not valid. Please pass a valid API key."}},
         )
     )
     bot_mod._ai_available_models.clear()
@@ -305,8 +313,8 @@ def test_gemini_discovery_http400_fallback_and_key_redaction(bot_mod):
         asyncio.run(
             bot_mod._resolve_gemini_candidate_models(
                 fake_client,
-                ("k2", bot_mod.GEMINI_OPENAI_BASE_URL),
-                bot_mod.GEMINI_OPENAI_BASE_URL,
+                ("k2", bot_mod.GEMINI_API_BASE_URL),
+                bot_mod.GEMINI_API_BASE_URL,
             )
         )
     assert "rejected as invalid" in str(exc_info.value)
@@ -315,17 +323,16 @@ def test_gemini_discovery_http400_fallback_and_key_redaction(bot_mod):
 def test_gemini_timeout_and_malformed_response_handling(bot_mod):
     """Verify timeouts raise AIUserFacingError cleanly without exposing secrets."""
     from unittest.mock import AsyncMock, MagicMock
-    from openai import APITimeoutError
 
     fake_client = MagicMock()
-    fake_client.models.list = AsyncMock(side_effect=APITimeoutError(request=MagicMock()))
+    fake_client.models.list = AsyncMock(side_effect=asyncio.TimeoutError())
     bot_mod._ai_available_models.clear()
     with pytest.raises(bot_mod.AIUserFacingError) as exc_info:
         asyncio.run(
             bot_mod._fetch_available_gemini_models(
                 fake_client,
-                ("k_timeout", bot_mod.GEMINI_OPENAI_BASE_URL),
-                bot_mod.GEMINI_OPENAI_BASE_URL,
+                ("k_timeout", bot_mod.GEMINI_API_BASE_URL),
+                bot_mod.GEMINI_API_BASE_URL,
             )
         )
     assert "Timed out" in str(exc_info.value)
@@ -800,7 +807,7 @@ def test_gemini_geo_restriction_vs_bad_request_and_live_probe(bot_mod):
     """Verify HTTP 400 geo-restriction is distinguished from invalid parameter 400 without exposing secrets."""
     from unittest.mock import MagicMock
 
-    assert "user location is not supported" in BOT_PY.read_text(encoding="utf-8").casefold()
+    assert "user location is not supported" in (REPO_ROOT / "cogs" / "ai_assistant.py").read_text(encoding="utf-8").casefold()
 
     geo_body = {"error": {"code": 400, "message": "User location is not supported for the API use.", "status": "FAILED_PRECONDITION"}}
     geo_exc = MagicMock()
@@ -882,16 +889,17 @@ def test_bug1_bot_db_path_env_and_default_fallback(tmp_path, monkeypatch):
 
 
 def test_bug3_botinfo_single_dollar_prefix(bot_mod):
-    """BUG-3: Verify $botinfo / /botinfo renders Prefix: `$` without double dollar."""
+    """BUG-3: Verify $botinfo / /botinfo renders single `$` prefix in its embed without double dollar."""
     import asyncio
     from unittest.mock import AsyncMock, MagicMock
 
     ctx = MagicMock()
     ctx.reply = AsyncMock()
-    asyncio.run(bot_mod.botinfo.callback(ctx))
-    sent = ctx.reply.call_args.args[0]
-    assert "Prefix: `$`" in sent
-    assert "$$" not in sent
+    asyncio.run(bot_mod.botinfo(ctx))
+    embed = ctx.reply.call_args.kwargs["embed"]
+    fields = {f.name: f.value for f in embed.fields}
+    assert any("Prefix" in k and v == "`$`" for k, v in fields.items())
+    assert all("$$" not in v for v in fields.values())
 
 
 def test_bug4_roles_line_boundary_chunking(bot_mod):
@@ -911,7 +919,7 @@ def test_bug4_roles_line_boundary_chunking(bot_mod):
     ctx.guild = guild
     ctx.send = AsyncMock()
 
-    asyncio.run(bot_mod.roles.callback(ctx))
+    asyncio.run(bot_mod.roles(ctx))
     chunks = [call.args[0] for call in ctx.send.call_args_list]
     assert len(chunks) >= 2
     for ch in chunks:
@@ -992,3 +1000,186 @@ def test_snipe_pager_view_buttons(bot_mod):
         assert inter.message.delete.called
 
     asyncio.run(_run())
+
+
+def test_nebula_theme_tokens_and_helpers(bot_mod):
+    """Verify centralized NEBULA_THEME tokens, helpers, and WCAG AA dark contrast anchors."""
+    expected = {
+        "bg_obsidian": "#0B0812",
+        "bg_midnight": "#130E20",
+        "surface_card": "#1B142C",
+        "surface_elevated": "#241B3B",
+        "accent_primary": "#8B5CF6",
+        "accent_vibrant": "#A855F7",
+        "accent_lavender": "#C084FC",
+        "accent_indigo": "#6366F1",
+        "accent_magenta": "#EC4899",
+        "text_primary": "#F8FAFC",
+        "text_secondary": "#94A3B8",
+    }
+    for key, value in expected.items():
+        assert bot_mod.NEBULA_THEME[key].upper() == value.upper()
+    assert bot_mod.THEME_PANEL_DEFAULT_HEX == "8B5CF6"
+    assert bot_mod._hex_to_rgb("#8B5CF6") == (139, 92, 246)
+    assert bot_mod._theme_rgb("surface_card") == (27, 20, 44)
+    assert bot_mod._theme_colour("accent_primary").value == 0x8B5CF6
+    assert bot_mod._theme_colour("accent_vibrant").value == 0xA855F7
+    assert bot_mod._theme_colour("unknown_key_fallback").value == 0x8B5CF6
+
+
+def test_no_legacy_hardcoded_theme_colors():
+    """Ensure legacy theme RGB/hex literals were completely replaced by NEBULA_THEME helpers."""
+    source_files = [
+        REPO_ROOT / "Nebula_manager.py",
+        REPO_ROOT / "bot.py",
+        REPO_ROOT / "database.py",
+        REPO_ROOT / "theme.py",
+        *sorted((REPO_ROOT / "cogs").glob("*.py")),
+    ]
+    forbidden_patterns = [
+        "discord.Colour.from_rgb(145, 55, 255)",
+        "discord.Colour.from_rgb(125, 75, 210)",
+        "discord.Color.from_rgb(177, 65, 255)",
+        "discord.Color.from_rgb(177,65,255)",
+        "discord.Color.from_rgb(170, 65, 255)",
+        "5865F2",
+        "#11131a",
+        "#202330",
+    ]
+    for path in source_files:
+        source = path.read_text(encoding="utf-8")
+        for pat in forbidden_patterns:
+            assert pat not in source, f"Legacy theme color literal {pat} still present in {path.name}"
+
+
+def test_modular_architecture_cogs_listeners_views_and_paths(bot_mod, tmp_path, monkeypatch):
+    """Verify all 7 Cogs, Cog listeners, persistent views, DB anchor, backup, and heartbeat paths."""
+    expected_cogs = {
+        "AIAssistantCog",
+        "AnalyticsCog",
+        "GamesCog",
+        "LTCWalletCog",
+        "ModerationCog",
+        "ShopOrdersCog",
+        "TicketsCog",
+    }
+    assert expected_cogs == set(bot_mod.bot.cogs.keys())
+    assert len(bot_mod.bot.persistent_views) >= 5
+    assert (REPO_ROOT / "Nebula_manager.backup.py").is_file()
+
+    # Cogs must use @commands.Cog.listener(...) rather than @bot.listen/@bot.event
+    for cog_file in sorted((REPO_ROOT / "cogs").glob("*.py")):
+        src = cog_file.read_text(encoding="utf-8")
+        assert "@bot.listen" not in src, f"@bot.listen still in {cog_file.name}"
+        assert "@bot.event" not in src, f"@bot.event still in {cog_file.name}"
+        assert "urllib.request" not in src, f"Blocking urllib.request still in {cog_file.name}"
+
+    # Verify database path anchors to project root when CWD has no DB and BOT_DB_PATH is unset
+    import database as db_mod
+    empty_cwd = tmp_path / "empty_launch_dir"
+    empty_cwd.mkdir()
+    old_cwd = pathlib.Path.cwd()
+    monkeypatch.delenv("BOT_DB_PATH", raising=False)
+    os.chdir(empty_cwd)
+    try:
+        resolved = pathlib.Path(db_mod.resolve_db_path()).resolve()
+        assert resolved == (REPO_ROOT / "moderation.sqlite3").resolve()
+    finally:
+        os.chdir(old_cwd)
+
+    # Verify dashboard_heartbeat.json target path stays anchored to REPO_ROOT
+    import inspect
+    hb_src = inspect.getsource(bot_mod.dashboard_heartbeat_worker)
+    assert "dashboard_heartbeat.json" in hb_src
+    assert "_PROJECT_ROOT" in hb_src
+
+    # Fresh NebulaBot instance loads all 7 Cogs cleanly via async setup_hook()
+    fresh_bot = bot_mod.NebulaBot(command_prefix="$", intents=discord.Intents.none(), help_command=None)
+    asyncio.run(fresh_bot.setup_hook())
+    assert expected_cogs == set(fresh_bot.cogs.keys())
+    assert len(fresh_bot.persistent_views) >= 5
+
+
+def test_ticket_transcript_uses_purple_theme_css(bot_mod):
+    """Verify build_ticket_transcript emits dark-purple glassmorphic CSS tokens and search UI."""
+    import asyncio
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    async def _run():
+        now = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
+        author = SimpleNamespace(
+            id=111222,
+            bot=False,
+            display_name="QA Tester",
+            __str__=lambda s: "qatester",
+        )
+        msg = SimpleNamespace(
+            author=author,
+            content="Testing dark purple transcript",
+            created_at=now,
+            attachments=[],
+            embeds=[],
+        )
+
+        async def _history(**kwargs):
+            yield msg
+
+        guild = MagicMock()
+        guild.get_member.return_value = author
+        channel = SimpleNamespace(
+            id=555666777,
+            name="ticket-qa",
+            guild=guild,
+            created_at=now,
+            history=_history,
+        )
+        html_buf, total, counts, stats, txt_buf = await bot_mod.build_ticket_transcript(
+            channel,
+            {"owner_id": 111222, "kind": "buy", "exported_by": "QA"},
+        )
+        assert total == 1
+        assert counts == {111222: 1}
+        html_text = html_buf.getvalue().decode("utf-8")
+        for css_token in (
+            "--bg-obsidian:#0B0812",
+            "--bg-midnight:#130E20",
+            "--surface-card:#1B142C",
+            "--accent-primary:#8B5CF6",
+            "--accent-vibrant:#A855F7",
+            "--accent-lavender:#C084FC",
+            "--text-primary:#F8FAFC",
+            "--text-secondary:#94A3B8",
+            "@media(max-width:640px)",
+            "@media(prefers-reduced-motion:reduce)",
+            "id='q'",
+        ):
+            assert css_token in html_text
+        assert b"NEBULA MANAGER - TICKET TRANSCRIPT" in txt_buf.getvalue()
+
+    asyncio.run(_run())
+
+
+def test_welcome_card_renders_dark_purple_png(bot_mod):
+    """Verify _make_nebula_welcome_card renders a 1400x700 PNG anchored in obsidian/midnight purple."""
+    import io
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from PIL import Image
+
+    avatar_io = io.BytesIO()
+    Image.new("RGBA", (64, 64), (139, 92, 246, 255)).save(avatar_io, format="PNG")
+    guild = SimpleNamespace(id=1516498288239706212, member_count=42, members=[])
+    member = SimpleNamespace(
+        id=1390380473913573426,
+        guild=guild,
+        display_name="QA Tester",
+        name="qatester",
+        joined_at=datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc),
+    )
+    out = bot_mod._make_nebula_welcome_card(member, avatar_io.getvalue(), style=1)
+    rendered = Image.open(out)
+    assert rendered.size == (1400, 700)
+    corner_pixel = rendered.getpixel((0, 0))
+    assert corner_pixel == bot_mod._theme_rgb("bg_obsidian")
