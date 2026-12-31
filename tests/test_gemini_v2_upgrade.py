@@ -434,7 +434,7 @@ def test_smart_model_routing_and_privacy_safe_order_lookup(v2_bot):
         "gemini-3.7-flash",
     ]
     assert ai_assistant._rank_gemini_models(available, tier="fast")[0] == "gemini-3.5-flash-lite"
-    assert ai_assistant._rank_gemini_models(available, tier="strong")[0] == "gemini-helium"
+    assert ai_assistant._rank_gemini_models(available, tier="strong")[0] == "gemini-3.7-flash"
     assert ai_assistant._should_use_strong_model("hi") is False
     assert ai_assistant._should_use_strong_model("where is my order #12?") is True
     assert ai_assistant._should_use_strong_model("hello", has_vision=True) is True
