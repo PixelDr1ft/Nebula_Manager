@@ -632,6 +632,47 @@ class TicketRenameModal(discord.ui.Modal):
       print(f"Ticket rename failed in {self.ticket_channel.id}: {type(exc).__name__}: {exc}")
       await interaction.followup.send("❌ Couldn't rename this ticket. Check bot permissions and rate limits, then try again.", ephemeral=True)
 
+def _extract_components_v2_text(message: object) -> str:
+  """Recursively extract visible TextDisplay content from Discord Components V2 messages."""
+  texts: list[str] = []
+
+  def _walk(items):
+    for item in items or ():
+      if item is None:
+        continue
+      cls_name = type(item).__name__
+      content = getattr(item, "content", None)
+      if isinstance(content, str) and content.strip() and "TextDisplay" in cls_name:
+        texts.append(content.strip())
+      children = getattr(item, "children", None)
+      if children:
+        _walk(children)
+      components = getattr(item, "components", None)
+      if components:
+        _walk(components)
+      accessory = getattr(item, "accessory", None)
+      if accessory is not None:
+        _walk((accessory,))
+
+  _walk(getattr(message, "components", ()) or ())
+  return "\n".join(texts).strip()
+
+
+def _resolve_mentions_for_summary(text: str, guild: Optional[discord.Guild]) -> str:
+  """Replace raw <@id> mentions with readable member display names for AI ticket summaries."""
+  if not text or guild is None:
+    return text
+
+  def _replace(match: re.Match) -> str:
+    uid = int(match.group(1))
+    member = guild.get_member(uid)
+    if member is not None:
+      return f"@{member.display_name}"
+    return match.group(0)
+
+  return re.sub(r"<@!?(\d+)>", _replace, text)
+
+
 NEBULA_TICKET_ACCENT_INT = int(NEBULA_THEME["accent_primary"].lstrip("#"), 16)
 
 
@@ -898,32 +939,49 @@ class TicketControlView(discord.ui.LayoutView):
     await interaction.response.send_modal(TicketRenameModal(interaction.channel))
 
   async def summary(self, interaction: discord.Interaction):
-    row = database.db.execute("SELECT owner_id,kind FROM tickets WHERE channel_id=?", (interaction.channel.id,)).fetchone()
+    row = database.db.execute("SELECT owner_id,kind,claimed_by FROM tickets WHERE channel_id=?", (interaction.channel.id,)).fetchone()
     if not row:
       return await interaction.response.send_message("This is not a registered ticket.", ephemeral=True)
-    if interaction.user.id != row[0] and not _is_ticket_staff_member(interaction.guild.id, interaction.user):
+    owner_id, kind, claimed_by = row
+    if interaction.user.id != owner_id and not _is_ticket_staff_member(interaction.guild.id, interaction.user):
       return await interaction.response.send_message("Only the ticket owner or staff can summarize this ticket.", ephemeral=True)
     await interaction.response.defer(ephemeral=True, thinking=True)
     try:
       msgs = [m async for m in interaction.channel.history(limit=40, oldest_first=True)]
       transcript_lines = []
       for m in msgs:
-        text = (m.content or "").strip()
-        if text:
-          transcript_lines.append(f"{m.author.display_name}: {text[:220]}")
+        raw_text = (m.content or "").strip()
+        if not raw_text:
+          raw_text = _extract_components_v2_text(m)
+        if raw_text:
+          resolved = _resolve_mentions_for_summary(raw_text, interaction.guild)
+          speaker = "Bot Notice" if getattr(m.author, "bot", False) else m.author.display_name
+          transcript_lines.append(f"{speaker}: {resolved[:300]}")
       if not transcript_lines:
         return await interaction.followup.send("No text messages found to summarize yet.", ephemeral=True)
+      owner_member = interaction.guild.get_member(owner_id) if interaction.guild else None
+      owner_label = owner_member.display_name if owner_member else f"User {owner_id}"
+      claimer_member = interaction.guild.get_member(claimed_by) if (interaction.guild and claimed_by) else None
+      claimer_label = claimer_member.display_name if claimer_member else (f"User {claimed_by}" if claimed_by else "Unclaimed")
       from cogs.ai_assistant import TicketAISummaryLayoutView, _generate_ai_writer_text
       summary_text = await _generate_ai_writer_text(
         interaction.guild,
-        "\n".join(transcript_lines[-35:]),
-        "Summarize this Discord support/shop ticket concisely in 3-5 bullet points for staff joining late. Do not invent facts or prices.",
+        (
+          f"Ticket metadata — Channel: #{getattr(interaction.channel, 'name', 'ticket')} | "
+          f"Type: {kind} | Customer: {owner_label} | Claimed by: {claimer_label}\n\n"
+          "Messages:\n" + "\n".join(transcript_lines[-35:])
+        ),
+        (
+          "Summarize this Discord support/shop ticket concisely in 3-5 bullet points for staff joining late. "
+          "Use the authoritative Ticket metadata above for Customer and Claimed by—never attribute a 'Bot Notice' claim message to the bot itself. "
+          "Do not invent facts or prices."
+        ),
         max_tokens=300,
       )
       summary_view = TicketAISummaryLayoutView(
         channel_name=getattr(interaction.channel, "name", "ticket"),
         summary_text=summary_text,
-        kind=str(row[1]),
+        kind=str(kind),
         channel_id=interaction.channel.id,
       )
       await interaction.followup.send(view=summary_view, ephemeral=True)
@@ -1016,11 +1074,14 @@ async def build_ticket_transcript(channel, ticket_meta=None):
   rows = []
   for message in messages:
     timestamp = message.created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
+    v2_text = _extract_components_v2_text(message)
     content = html.escape(message.content or "")
     if not content and message.attachments:
       content = "[Attachment]"
     if not content and message.embeds:
       content = "[Embedded content]"
+    if not content and v2_text:
+      content = "[Card content below]"
     attachment_html = " ".join(
       f'<a class="attachment-pill" href="{html.escape(a.url, quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(a.filename)}</a>'
       for a in message.attachments
@@ -1029,6 +1090,8 @@ async def build_ticket_transcript(channel, ticket_meta=None):
     for item in message.embeds:
       bits = [html.escape(item.title or ""), html.escape(item.description or "")]
       embed_text += "<aside>" + "<br>".join(bit for bit in bits if bit) + "</aside>"
+    if v2_text:
+      embed_text += "<aside>" + html.escape(v2_text).replace("\n", "<br>") + "</aside>"
     rows.append(
       f"<article class='msg-card'><header><strong class='author-name'>{html.escape(str(message.author))}</strong> "
       f"<span class='badge'>ID: {message.author.id}</span><time>{timestamp}</time></header>"
@@ -1149,8 +1212,15 @@ async def build_ticket_transcript(channel, ticket_meta=None):
   text_lines.extend(["", "CONVERSATION", "=" * 48, ""])
   for message in messages:
     timestamp = message.created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
+    v2_text = _extract_components_v2_text(message)
     text_lines.append(f"[{timestamp}] {message.author} (ID: {message.author.id})")
-    text_lines.append(message.content or ("[Attachment]" if message.attachments else "[Embedded content]" if message.embeds else "[No text content]"))
+    text_lines.append(
+      message.content
+      or (v2_text if v2_text else None)
+      or ("[Attachment]" if message.attachments else "[Embedded content]" if message.embeds else "[No text content]")
+    )
+    if message.content and v2_text:
+      text_lines.append(v2_text)
     for attachment in message.attachments:
       text_lines.append(f"Attachment: {attachment.filename} - {attachment.url}")
     for item in message.embeds:

@@ -2237,6 +2237,7 @@ class AIAssistantCog(commands.Cog):
       if not _is_ticket_staff_member(ctx.guild.id, ctx.author):
         raise commands.MissingPermissions(["manage_channels"])
 
+      from cogs.tickets import _extract_components_v2_text, _resolve_mentions_for_summary
       msgs = [m async for m in target_channel.history(limit=80, oldest_first=False)]
       msgs.reverse()
       convo_lines = []
@@ -2245,14 +2246,22 @@ class AIAssistantCog(commands.Cog):
         if not content_txt and m.embeds:
           emb = m.embeds[0]
           content_txt = f"[Embed: {emb.title or ''} — {(emb.description or '')[:120]}]"
+        if not content_txt:
+          content_txt = _extract_components_v2_text(m)
         if content_txt:
-          role_tag = "Staff/Bot" if getattr(m.author, "bot", False) else m.author.display_name
-          convo_lines.append(f"{role_tag}: {content_txt[:220]}")
+          resolved = _resolve_mentions_for_summary(content_txt, ctx.guild)
+          role_tag = "Bot Notice" if getattr(m.author, "bot", False) else m.author.display_name
+          convo_lines.append(f"{role_tag}: {resolved[:300]}")
       convo_blob = "\n".join(convo_lines)[-4500:] or "(No text messages yet.)"
 
+      owner_member = ctx.guild.get_member(owner_id) if ctx.guild else None
+      owner_label = owner_member.display_name if owner_member else f"User {owner_id}"
+      claimer_member = ctx.guild.get_member(claimed_by) if (ctx.guild and claimed_by) else None
+      claimer_label = claimer_member.display_name if claimer_member else (f"User {claimed_by}" if claimed_by else "Unclaimed")
       summary_sys = (
         "You summarize an active Nebula Shop Discord ticket for staff handoff. "
         "Use ONLY facts present in the conversation below—never invent prices, payment proofs, or agreements. "
+        "Use the authoritative metadata for Customer and Claimed by—never attribute a 'Bot Notice' claim message to the bot itself. "
         "Format cleanly with short bullet points:\n"
         "• **Topic / Item:** ...\n"
         "• **Agreed Terms / Details:** ...\n"
@@ -2260,7 +2269,7 @@ class AIAssistantCog(commands.Cog):
         "• **Next Step for Staff:** ..."
       )
       prompt_txt = (
-        f"Ticket: #{target_channel.name} | Type: {kind} | Customer ID: {owner_id} | Claimed by: {claimed_by or 'Unclaimed'}\n\n"
+        f"Ticket: #{target_channel.name} | Type: {kind} | Customer: {owner_label} | Claimed by: {claimer_label}\n\n"
         f"Recent messages:\n{convo_blob}"
       )
       try:

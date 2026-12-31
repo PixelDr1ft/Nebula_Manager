@@ -352,3 +352,70 @@ def test_ai_reset_and_completion_roundtrip_with_history_and_vision(v2_bot, monke
         assert await database.get_ai_chat_history(777, 888) == []
 
     asyncio.run(_exercise())
+
+
+def test_v2_transcript_extraction_and_summary_attribution(v2_bot):
+    from datetime import datetime, timezone
+    from cogs import tickets
+
+    class TextDisplay:
+        def __init__(self, content):
+            self.content = content
+
+    class Button:
+        def __init__(self, label):
+            self.content = label
+
+    class Container:
+        def __init__(self, children):
+            self.children = children
+
+    v2_msg = SimpleNamespace(
+        author=SimpleNamespace(id=1578809146457980940, bot=True, __str__=lambda self: "Nebula manager#3046"),
+        content="",
+        embeds=[],
+        attachments=[],
+        created_at=datetime(2026, 12, 31, 7, 0, tzinfo=timezone.utc),
+        components=[
+            Container([
+                TextDisplay("## Buy Ticket"),
+                TextDisplay("Request: 500 members • Budget: $10"),
+                Button("Claim"),
+            ])
+        ],
+    )
+    extracted = tickets._extract_components_v2_text(v2_msg)
+    assert "Buy Ticket" in extracted
+    assert "500 members" in extracted
+    assert "Claim" not in extracted
+
+    member = SimpleNamespace(id=1390380473913573426, display_name="PixelDrift")
+    guild = SimpleNamespace(get_member=lambda uid: member if uid == 1390380473913573426 else None)
+    assert (
+        tickets._resolve_mentions_for_summary("🙋 Ticket claimed by <@1390380473913573426>.", guild)
+        == "🙋 Ticket claimed by @PixelDrift."
+    )
+
+    class _FakeChannel:
+        id = 999888
+        name = "buy-test"
+        created_at = datetime(2026, 12, 31, 6, 55, tzinfo=timezone.utc)
+
+        def __init__(self):
+            self.guild = guild
+
+        async def history(self, limit=None, oldest_first=True):
+            yield v2_msg
+
+    async def _run_tx():
+        html_buf, total, _, _, txt_buf = await tickets.build_ticket_transcript(
+            _FakeChannel(),
+            {"owner_id": 1390380473913573426, "claimed_by": 1390380473913573426, "kind": "buy"},
+        )
+        assert total == 1
+        html_out = html_buf.getvalue().decode("utf-8")
+        txt_out = txt_buf.getvalue().decode("utf-8")
+        assert "500 members" in html_out and "[No text content]" not in html_out
+        assert "500 members" in txt_out and "[No text content]" not in txt_out
+
+    asyncio.run(_run_tx())
