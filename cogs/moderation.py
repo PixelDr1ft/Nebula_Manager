@@ -309,6 +309,45 @@ async def reset_text_channel(channel: discord.TextChannel, actor=None, send_noti
     await new_channel.send(embed=embed)
   return new_channel
 
+pending_channel_deletions: dict[int, asyncio.Task] = {}
+
+class ChannelDeleteCountdownView(discord.ui.View):
+  """Cancellable 5-second countdown button view for $dlt."""
+
+  def __init__(self, channel_id: int, author_id: int):
+    super().__init__(timeout=10)
+    self.channel_id = int(channel_id)
+    self.author_id = int(author_id)
+
+  @discord.ui.button(label="Cancel Deletion", style=discord.ButtonStyle.secondary, emoji="↩️")
+  async def cancel_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+    user = interaction.user
+    allowed = user.id == self.author_id or (
+      isinstance(user, discord.Member)
+      and (is_manager(user) or user.guild_permissions.manage_channels)
+    )
+    if not allowed:
+      return await interaction.response.send_message(
+        "⛔ Only the person who ran `$dlt` or a manager with Manage Channels can cancel deletion.",
+        ephemeral=True,
+      )
+    task = pending_channel_deletions.pop(self.channel_id, None)
+    if not task or task.done():
+      return await interaction.response.send_message(
+        "This channel deletion is already finished or cancelled.",
+        ephemeral=True,
+      )
+    task.cancel()
+    await interaction.response.edit_message(
+      embed=discord.Embed(
+        title="✅ Channel Deletion Cancelled",
+        description=f"Channel (`{self.channel_id}`) was **not** deleted.",
+        colour=_theme_colour("success"),
+        timestamp=discord.utils.utcnow(),
+      ),
+      view=None,
+    )
+
 async def autoreset_worker():
   await bot.wait_until_ready()
   last_cache_prune = 0.0
@@ -2846,6 +2885,110 @@ class ModerationCog(commands.Cog):
       )
       embed.set_footer(text=f"Nebula Manager • Previous ID: {old_id}")
       await new_channel.send(embed=embed)
+
+    @commands.command(
+      name="dlt",
+      help="Permanently delete a channel after a 5-second cancellable countdown. Usage: `$dlt [#channel]` (defaults to current channel).",
+    )
+    @commands.guild_only()
+    async def dlt(self, ctx, channel: Optional[discord.abc.GuildChannel] = None):
+      await ensure_mod(ctx, "manage_channels")
+      target = channel or ctx.channel
+      if target is None or not hasattr(target, "delete"):
+        raise commands.BadArgument("Please specify a valid server channel to delete.")
+      me = getattr(ctx.guild, "me", None)
+      if me is not None and hasattr(target, "permissions_for"):
+        if not target.permissions_for(me).manage_channels:
+          return await ctx.reply(
+            f"❌ I'm missing the **Manage Channels** permission for **#{target.name}**.",
+            mention_author=False,
+          )
+
+      if target.id in pending_channel_deletions and not pending_channel_deletions[target.id].done():
+        return await ctx.reply(
+          f"⏳ Deletion for **#{target.name}** is already counting down. Click **Cancel Deletion** to stop it.",
+          mention_author=False,
+        )
+
+      target_id = target.id
+      target_name = target.name
+      deleting_current = target_id == ctx.channel.id
+      countdown_embed = discord.Embed(
+        title="🗑️ Channel Deletion Scheduled",
+        description=(
+          f"**#{target_name}** (`{target_id}`) will be **permanently deleted** in **5 seconds**.\n"
+          "Click **Cancel Deletion** below to stop it."
+        ),
+        colour=_theme_colour("danger"),
+        timestamp=discord.utils.utcnow(),
+      )
+      countdown_embed.set_footer(text=f"Requested by {ctx.author} • Cannot be undone")
+      status_msg = await ctx.reply(
+        embed=countdown_embed,
+        view=ChannelDeleteCountdownView(target_id, ctx.author.id),
+        mention_author=False,
+      )
+
+      async def _runner():
+        try:
+          await asyncio.sleep(5)
+          await target.delete(reason=f"Deleted via $dlt by {ctx.author} ({ctx.author.id})")
+          try:
+            await send_action_log(
+              ctx.guild,
+              "moderation_channel_id",
+              "🗑️ Channel Deleted",
+              ctx.author,
+              target,
+              f"Permanently deleted **#{target_name}** (`{target_id}`) via `$dlt`.",
+              _theme_colour("danger"),
+            )
+          except Exception as log_exc:
+            print(f"[DLT LOG ERROR] channel={target_id}: {type(log_exc).__name__}: {log_exc}")
+          if not deleting_current:
+            try:
+              await status_msg.edit(
+                embed=discord.Embed(
+                  title="🗑️ Channel Deleted",
+                  description=f"**#{target_name}** (`{target_id}`) has been permanently deleted by {ctx.author.mention}.",
+                  colour=_theme_colour("success"),
+                  timestamp=discord.utils.utcnow(),
+                ),
+                view=None,
+              )
+            except discord.HTTPException:
+              pass
+        except asyncio.CancelledError:
+          try:
+            await status_msg.edit(
+              embed=discord.Embed(
+                title="✅ Channel Deletion Cancelled",
+                description=f"**#{target_name}** (`{target_id}`) was **not** deleted.",
+                colour=_theme_colour("success"),
+                timestamp=discord.utils.utcnow(),
+              ),
+              view=None,
+            )
+          except discord.HTTPException:
+            pass
+          raise
+        except (discord.Forbidden, discord.NotFound, discord.HTTPException) as exc:
+          try:
+            await status_msg.edit(
+              embed=discord.Embed(
+                title="❌ Channel Deletion Failed",
+                description=f"Couldn't delete **#{target_name}**: `{type(exc).__name__}`.",
+                colour=_theme_colour("danger"),
+                timestamp=discord.utils.utcnow(),
+              ),
+              view=None,
+            )
+          except discord.HTTPException:
+            pass
+        finally:
+          pending_channel_deletions.pop(target_id, None)
+
+      pending_channel_deletions[target_id] = asyncio.create_task(_runner())
 
     @commands.hybrid_command(
       name="commandlock",

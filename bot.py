@@ -379,7 +379,7 @@ def command_default_permission(command: commands.Command) -> str:
     "announceai": "mention_everyone", "suggestai": "use_application_commands",
     "sticky": "manage_messages", "unsticky": "manage_messages",
     "slowmode": "manage_channels", "slowmodeoff": "manage_channels",
-    "lock": "manage_channels", "unlock": "manage_channels", "nuke": "manage_channels",
+    "lock": "manage_channels", "unlock": "manage_channels", "nuke": "manage_channels", "dlt": "manage_channels",
     "hide": "manage_channels", "unhide": "manage_channels",
     "lockdown": "manage_guild", "unlockdown": "manage_guild",
     "role": "manage_roles", "removerole": "manage_roles", "promo": "manage_roles", "demo": "manage_roles",
@@ -1255,7 +1255,7 @@ async def help(ctx, *, category: Optional[str] = None):
     return await ctx.reply(embed=embeds[0], view=view, mention_author=False)
 
   category_order = [
-    ("🛡️ Moderation", {"ban", "unban", "kick", "tempban", "mute", "unmute", "bans", "muted", "purge", "slowmode", "lock", "unlock", "nuke", "stupid"}),
+    ("🛡️ Moderation", {"ban", "unban", "kick", "tempban", "mute", "unmute", "bans", "muted", "purge", "slowmode", "lock", "unlock", "nuke", "dlt", "stupid"}),
     ("👑 Roles & Perms", {"promo", "demo", "role", "fill", "addrole", "removerole", "perm", "permall", "permcheck", "permclear", "permlist", "permreset", "permsfor", "immune", "ultraimmune", "modlimit", "promolimit", "promolist"}),
     ("🎟️ Tickets", {'add', 'buy', 'cancelclose', 'close', 'hold', 'middleman', 'panel', 'panelbs', 'remove', 'sell', 'summaryai', 'support', 'supportpanel', 'ticketai', 'ticketcategory', 'ticketclaim', 'ticketclaimrole', 'ticketconfig', 'ticketkick', 'ticketlimit', 'ticketlimitoff', 'ticketlock', 'ticketlog', 'ticketpanel', 'ticketpingrole', 'ticketrename', 'ticketstats', 'ticketunclaim', 'ticketviewrole', 'ticketwelcome', 'transcript', 'transfer'}),
     ("🛒 Shop & Orders", {"restockchannel", "restockrole", "restock", "restockai", "shophealthai", "order", "orderpanel", "orderinfo", "ordercancel", "orderdone", "orderlist", "orderstatus", "orderstats", "myorders", "ordersearch", "orderhistory", "orderfeedback", "customer", "blacklist", "unblacklist", "blacklistcheck", "paymentadd", "paymenthistory", "paymentremove", "setorderpriority", "stopdmorder", "startdmorder", "dmorderstatus", "exchangepanel"}),
