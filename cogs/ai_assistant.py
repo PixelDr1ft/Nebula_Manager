@@ -42,6 +42,8 @@ GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/"
 
 PREFERRED_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
+STRONG_GEMINI_MODEL = "gemini-helium"
+
 AI_REQUEST_TIMEOUT_SECONDS = 15.0
 
 AI_TRANSIENT_MAX_ATTEMPTS = 3
@@ -162,6 +164,8 @@ _ai_discovery_locks = {}  # (api_key, base_url) -> asyncio.Lock
 
 _ai_resolved_models = {}  # (api_key, base_url) -> verified Gemini model
 
+_ai_resolved_models_by_tier = {}  # ((api_key, base_url), tier) -> verified Gemini model
+
 _ai_base_catalog_cache = {}  # (active_prefix, cmd_count, tree_count) -> list[dict]
 
 class AIUserFacingError(Exception):
@@ -264,24 +268,67 @@ def _is_gemini_chat_model(model_id: str) -> bool:
   )
   return not any(marker in lowered for marker in blocked_markers)
 
-def _rank_gemini_models(available_models: list[str]) -> list[str]:
+def _rank_gemini_models(available_models: list[str], tier: str = "fast") -> list[str]:
   chat_models = [m for m in available_models if _is_gemini_chat_model(m)]
   if not chat_models:
     return []
 
   def _sort_key(name: str):
     lowered = name.casefold()
-    is_preferred = 0 if lowered == PREFERRED_GEMINI_MODEL else 1
     is_legacy = 1 if lowered.startswith(("gemini-2.5", "gemini-2.0", "gemini-1.5")) else 0
-    is_helium = 0 if lowered == "gemini-helium" else 1
-    is_flash = 0 if "flash" in lowered else 1
     is_unstable = 1 if any(tag in lowered for tag in ("preview", "exp", "experimental")) else 0
     is_thinking = 1 if "thinking" in lowered else 0
     is_alias = 1 if lowered.endswith(("-latest", "-001", "-002")) else 0
+    if tier == "strong":
+      if lowered == STRONG_GEMINI_MODEL:
+        tier_rank = 0
+      elif lowered == "gemini-3.7-flash":
+        tier_rank = 1
+      elif lowered == "gemini-3.6-flash":
+        tier_rank = 2
+      elif lowered == "gemini-3.5-flash":
+        tier_rank = 3
+      elif lowered == PREFERRED_GEMINI_MODEL:
+        tier_rank = 4
+      elif "flash" in lowered:
+        tier_rank = 5
+      else:
+        tier_rank = 6
+      return (tier_rank, is_legacy, is_unstable, is_thinking, is_alias, lowered)
+    is_preferred = 0 if lowered == PREFERRED_GEMINI_MODEL else 1
+    is_helium = 0 if lowered == STRONG_GEMINI_MODEL else 1
+    is_flash = 0 if "flash" in lowered else 1
     return (is_preferred, is_legacy, is_helium, is_flash, is_unstable, is_thinking, is_alias, lowered)
 
   ordered = sorted(dict.fromkeys(chat_models), key=_sort_key)
   return ordered[:6]
+
+def _should_use_strong_model(
+  question: str,
+  *,
+  system_override: Optional[str] = None,
+  has_vision: bool = False,
+  reply_context: str = "",
+) -> bool:
+  """Route complex, analytical, vision, writer, and shop/order queries to the stronger Gemini model."""
+  if system_override is not None or has_vision or bool((reply_context or "").strip()):
+    return True
+  text = (question or "").strip()
+  if not text:
+    return False
+  if len(text.split()) >= 18:
+    return True
+  lowered = text.casefold()
+  if _is_order_status_query(text):
+    return True
+  strong_markers = (
+    "explain", "tutorial", "guide", "step by step", "step-by-step", "compare",
+    "difference between", "pros and cons", "debug", "error", "traceback", "fix",
+    "why ", "how does", "how do i", "code", "script", "write ", "draft",
+    "refund", "warranty", "scam", "trust", "safe", "middleman", "exchange",
+    "ticket", "order", "payment", "price", "stock", "restock", "verify",
+  )
+  return any(marker in lowered for marker in strong_markers)
 
 async def _fetch_available_gemini_models(client, client_key: tuple[str, str], base_url: str) -> list[str]:
   now = time.time()
@@ -400,15 +447,21 @@ async def _resolve_gemini_candidate_models(
   client_key: tuple[str, str],
   base_url: str,
   explicit_model: str = "",
+  tier: str = "fast",
 ) -> list[str]:
+  norm_tier = "strong" if tier == "strong" else "fast"
   available = await _fetch_available_gemini_models(client, client_key, base_url)
   if not available:
     fallback_list = (
       [explicit_model]
       if explicit_model
-      else [PREFERRED_GEMINI_MODEL, "gemini-helium", "gemini-3.6-flash"]
+      else (
+        [STRONG_GEMINI_MODEL, "gemini-3.7-flash", "gemini-3.6-flash", PREFERRED_GEMINI_MODEL]
+        if norm_tier == "strong"
+        else [PREFERRED_GEMINI_MODEL, STRONG_GEMINI_MODEL, "gemini-3.6-flash"]
+      )
     )
-    cached_winner = _ai_resolved_models.get(client_key)
+    cached_winner = _ai_resolved_models_by_tier.get((client_key, norm_tier))
     if cached_winner and cached_winner not in fallback_list:
       return [cached_winner] + fallback_list
     return fallback_list
@@ -419,7 +472,7 @@ async def _resolve_gemini_candidate_models(
   if explicit_model:
     matched_explicit = available_map.get(explicit_model.casefold())
     if matched_explicit is None:
-      suggestions = ", ".join(f"`{m}`" for m in _rank_gemini_models(available)[:3])
+      suggestions = ", ".join(f"`{m}`" for m in _rank_gemini_models(available, tier=norm_tier)[:3])
       hint = f" Available models for this key: {suggestions}." if suggestions else ""
       print(
         f"[AI MODEL UNAVAILABLE] configured=`{explicit_model}` "
@@ -430,14 +483,14 @@ async def _resolve_gemini_candidate_models(
       )
     return [matched_explicit]
 
-  ranked = _rank_gemini_models(available)
+  ranked = _rank_gemini_models(available, tier=norm_tier)
   if not ranked:
     print(f"[AI NO CHAT MODELS] raw_available={available[:10]}")
     raise AIUserFacingError(
       "⚠️ No compatible Gemini chat models were returned for this API key. Check your Gemini API project."
     )
 
-  cached_winner = _ai_resolved_models.get(client_key)
+  cached_winner = _ai_resolved_models_by_tier.get((client_key, norm_tier))
   if cached_winner and cached_winner in ranked:
     return [cached_winner] + [m for m in ranked if m != cached_winner]
   return ranked
@@ -783,6 +836,158 @@ def _classify_ai_response_mode(question: str, reply_context: str = "") -> str:
     )
   return ""
 
+_ORDER_LOOKUP_RE = re.compile(
+  r"(?i)"
+  r"(?:\bmy\s+orders?\b)"
+  r"|(?:\bwhere(?:'s|\s+is)\s+my\s+order\b)"
+  r"|(?:\border\s+status\b)"
+  r"|(?:\bstatus\s+of\s+(?:my\s+)?order\b)"
+  r"|(?:\btrack\s+(?:my\s+)?order\b)"
+  r"|(?:\b(?:#?ord[- ]?\d+|order\s*#?\d+)\b)"
+  r"|(?:\b(?:pending|active|open|unclaimed|recent|latest)\s+orders\b)"
+  r"|(?:\border\s+queue\b)"
+)
+
+_ORDER_ID_EXTRACT_RE = re.compile(r"(?i)(?:#?ord[- ]?|order\s*#?)(\d+)")
+
+ORDER_STAFF_ROLE_ID_AI = 1523349331271356454
+
+def _is_order_status_query(question: str) -> bool:
+  return bool(_ORDER_LOOKUP_RE.search(question or ""))
+
+def _is_order_staff_user(author: Optional[discord.abc.User]) -> bool:
+  if author is None or not isinstance(author, discord.Member):
+    return False
+  try:
+    from bot import is_manager
+    if is_manager(author):
+      return True
+  except Exception:
+    pass
+  perms = getattr(author, "guild_permissions", None)
+  if perms is not None and (getattr(perms, "manage_channels", False) or getattr(perms, "administrator", False)):
+    return True
+  return any(getattr(r, "id", None) == ORDER_STAFF_ROLE_ID_AI for r in getattr(author, "roles", ()))
+
+def _build_ai_order_context(
+  guild: Optional[discord.Guild],
+  author: Optional[discord.abc.User],
+  question: str,
+) -> str:
+  """Return strictly privacy-scoped live shop_orders facts for order-status queries."""
+  if guild is None or author is None or not _is_order_status_query(question):
+    return ""
+  gid = guild.id
+  author_id = getattr(author, "id", None)
+  if not author_id:
+    return ""
+
+  id_match = _ORDER_ID_EXTRACT_RE.search(question or "")
+  requested_order_id = int(id_match.group(1)) if id_match else None
+  staff_view = _is_order_staff_user(author)
+
+  def _fmt_member(uid: Optional[int]) -> str:
+    if not uid:
+      return "Unclaimed"
+    mem = guild.get_member(int(uid))
+    return f"@{mem.display_name}" if mem else f"User `{uid}`"
+
+  def _fmt_row(row) -> str:
+    oid, cid, item, budget, status, priority, claimed_by, created_at = row
+    when = datetime.fromtimestamp(created_at, timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if created_at else "Unknown"
+    item_short = re.sub(r"\s+", " ", str(item or "Not provided")).strip()[:80]
+    budget_short = re.sub(r"\s+", " ", str(budget or "Not provided")).strip()[:40]
+    parts = [
+      f"#ORD-{int(oid):04d}",
+      f"Status: {status}",
+      f"Priority: {priority or 'Normal'}",
+      f"Item: {item_short}",
+      f"Budget: {budget_short}",
+      f"Claimed by: {_fmt_member(claimed_by)}",
+      f"Placed: {when}",
+    ]
+    if staff_view:
+      parts.insert(1, f"Customer: {_fmt_member(cid)}")
+    return "- " + " | ".join(parts)
+
+  try:
+    if staff_view:
+      if requested_order_id is not None:
+        row = database.db.execute(
+          "SELECT id, customer_id, item, budget, status, priority, claimed_by, created_at "
+          "FROM shop_orders WHERE guild_id=? AND id=?",
+          (gid, requested_order_id),
+        ).fetchone()
+        if not row:
+          return (
+            f"\n\nLive Order Lookup (Staff view): Order `#ORD-{requested_order_id:04d}` was NOT found in this server. "
+            "State that honestly; do not invent order details."
+          )
+        return (
+          "\n\nLive Order Lookup (Staff view — authoritative DB record):\n"
+          + _fmt_row(row)
+          + "\nUse ONLY these exact values."
+        )
+      counts = dict(
+        database.db.execute(
+          "SELECT status, COUNT(*) FROM shop_orders WHERE guild_id=? GROUP BY status",
+          (gid,),
+        ).fetchall()
+      )
+      rows = database.db.execute(
+        "SELECT id, customer_id, item, budget, status, priority, claimed_by, created_at "
+        "FROM shop_orders WHERE guild_id=? AND status NOT IN ('Completed','Cancelled') "
+        "ORDER BY id DESC LIMIT 10",
+        (gid,),
+      ).fetchall()
+      lines = [f"- Totals by status: {counts or {'None': 0}}"]
+      lines.extend(_fmt_row(r) for r in rows)
+      if not rows:
+        lines.append("- No active (Pending/Claimed/Delivered) orders right now.")
+      return (
+        "\n\nLive Order Queue (Staff view — authoritative DB records):\n"
+        + "\n".join(lines)
+        + "\nUse ONLY these exact values."
+      )
+
+    if requested_order_id is not None:
+      row = database.db.execute(
+        "SELECT id, customer_id, item, budget, status, priority, claimed_by, created_at "
+        "FROM shop_orders WHERE guild_id=? AND id=? AND customer_id=?",
+        (gid, requested_order_id, int(author_id)),
+      ).fetchone()
+      if not row:
+        return (
+          f"\n\nLive Order Lookup (Privacy-scoped to caller): No order `#ORD-{requested_order_id:04d}` "
+          "exists under this user's account. Tell them you couldn't find that order on their account "
+          "(NEVER confirm or deny whether another customer owns it)."
+        )
+      return (
+        "\n\nLive Order Lookup (Caller's own order — authoritative DB record):\n"
+        + _fmt_row(row)
+        + "\nUse ONLY these exact values."
+      )
+
+    rows = database.db.execute(
+      "SELECT id, customer_id, item, budget, status, priority, claimed_by, created_at "
+      "FROM shop_orders WHERE guild_id=? AND customer_id=? "
+      "ORDER BY id DESC LIMIT 5",
+      (gid, int(author_id)),
+    ).fetchall()
+    if not rows:
+      return (
+        "\n\nLive Order Lookup (Privacy-scoped to caller): This user has 0 recorded orders in this server. "
+        f"Let them know politely and mention they can use `$order` or visit {TICKET_PANEL_CHANNEL_MENTION} if they need help."
+      )
+    return (
+      "\n\nLive Order Lookup (Caller's own recent orders — authoritative DB records):\n"
+      + "\n".join(_fmt_row(r) for r in rows)
+      + "\nUse ONLY these exact values; do not invent ETAs or prices."
+    )
+  except Exception as exc:
+    print(f"[AI ORDER LOOKUP ERROR] {type(exc).__name__}: {exc}")
+    return ""
+
 def _build_ai_system_prompt(
   guild: Optional[discord.Guild],
   active_prefix: str,
@@ -868,6 +1073,8 @@ def _build_ai_system_prompt(
     except Exception:
       live_stats_suffix = ""
 
+  order_context_section = _build_ai_order_context(guild, author, question)
+
   return (
     "You are Nebula Manager, the official Discord bot of Nebula Shop.\n"
     f"Context (only reference when relevant to a server/bot question): Discord server `{server_name}` | Bot name: `Nebula Manager` | Command prefix: `{active_prefix}`{live_stats_suffix}.\n"
@@ -928,6 +1135,7 @@ def _build_ai_system_prompt(
     "  Never mention `<@1390380473913573426>` in unrelated answers."
     f"{mode_hint}"
     f"{catalog_section}"
+    f"{order_context_section}"
   )
 
 def _extract_discord_user_id(token: str) -> Optional[int]:
@@ -1270,9 +1478,25 @@ async def _run_ai_completion(
   if explicit_model and explicit_model.startswith("models/"):
     explicit_model = explicit_model[len("models/"):]
 
-  candidate_models = await resolve_runtime_hook("_resolve_gemini_candidate_models", _resolve_gemini_candidate_models)(
-    client, client_key, base_url, explicit_model=explicit_model
+  model_tier = (
+    "strong"
+    if _should_use_strong_model(
+      question,
+      system_override=system_override,
+      has_vision=bool(image_parts),
+      reply_context=reply_context,
+    )
+    else "fast"
   )
+  resolver_fn = resolve_runtime_hook("_resolve_gemini_candidate_models", _resolve_gemini_candidate_models)
+  try:
+    candidate_models = await resolver_fn(
+      client, client_key, base_url, explicit_model=explicit_model, tier=model_tier
+    )
+  except TypeError:
+    candidate_models = await resolver_fn(
+      client, client_key, base_url, explicit_model=explicit_model
+    )
 
   active_prefix = _get_active_prefix(guild.id if guild else None)
   effective_author = author if author is not None else (getattr(ctx, "author", None) if ctx is not None else None)
@@ -1368,8 +1592,10 @@ async def _run_ai_completion(
         )
         elapsed_ms = (time.perf_counter() - request_started) * 1000.0
         if not explicit_model:
-          _ai_resolved_models[client_key] = model_name
-        print(f"[AI OK] model={model_name} attempt={attempt} elapsed={elapsed_ms:.0f}ms vision={bool(image_parts)}")
+          _ai_resolved_models_by_tier[(client_key, model_tier)] = model_name
+          if model_tier == "fast":
+            _ai_resolved_models[client_key] = model_name
+        print(f"[AI OK] tier={model_tier} model={model_name} attempt={attempt} elapsed={elapsed_ms:.0f}ms vision={bool(image_parts)}")
         break
       except asyncio.CancelledError:
         raise

@@ -34,6 +34,92 @@ ORDER_STAFF_ROLE_ID = 1523349331271356454
 
 ORDER_PANEL_TIMEOUT = 600
 
+async def _resolve_feedback_alert_channel(guild: discord.Guild):
+  """Find the best configured staff log channel for low-rating feedback alerts."""
+  candidate_ids: list[int] = []
+  for kind in ("staff", "tickets", "errors"):
+    row = database.db.execute(
+      "SELECT channel_id FROM bot_log_channels WHERE guild_id=? AND kind=?",
+      (guild.id, kind),
+    ).fetchone()
+    if row and row[0]:
+      candidate_ids.append(int(row[0]))
+  for sql in (
+    "SELECT log_channel_id FROM ticket_config WHERE guild_id=?",
+    "SELECT modlog_channel_id FROM guild_settings WHERE guild_id=?",
+    "SELECT moderation_channel_id FROM action_log_channels WHERE guild_id=?",
+  ):
+    row = database.db.execute(sql, (guild.id,)).fetchone()
+    if row and row[0]:
+      candidate_ids.append(int(row[0]))
+
+  for cid in dict.fromkeys(candidate_ids):
+    ch = guild.get_channel(cid)
+    if ch is None:
+      try:
+        ch = await guild.fetch_channel(cid)
+      except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+        ch = None
+    if isinstance(ch, (discord.TextChannel, discord.Thread)):
+      return ch
+  return None
+
+
+async def send_low_feedback_alert(
+  guild: discord.Guild,
+  *,
+  kind: str,
+  ref_id: int,
+  customer_id: int,
+  staff_id: Optional[int],
+  score: int,
+  comment: str,
+) -> bool:
+  """Alert staff when a customer submits low-rated (<=2/5) order or ticket feedback."""
+  if guild is None or int(score) > 2:
+    return False
+  channel = await _resolve_feedback_alert_channel(guild)
+  if channel is None:
+    print(f"[FEEDBACK ALERT] No staff/log channel configured for guild {guild.id} ({kind} #{ref_id}, {score}/5).")
+    return False
+
+  clean_comment = (comment or "").strip()[:800]
+  ai_summary = clean_comment[:160] if clean_comment else "Customer left a low rating with no written comment."
+  if clean_comment:
+    try:
+      from cogs.ai_assistant import _generate_ai_writer_text
+      generated = await _generate_ai_writer_text(
+        guild,
+        f"Kind: {kind} #{ref_id} | Rating: {score}/5 | Comment: {clean_comment}",
+        "Write ONE short, neutral sentence (under 140 chars) summarizing what went wrong in this unhappy shop feedback for staff. Never invent facts.",
+        max_tokens=80,
+      )
+      if generated and generated.strip():
+        ai_summary = generated.strip()[:220]
+    except Exception as exc:
+      print(f"[FEEDBACK ALERT AI FALLBACK] {type(exc).__name__}: {exc}")
+
+  label = "Order" if kind == "order" else "Ticket"
+  ref_text = f"`#ORD-{int(ref_id):04d}`" if kind == "order" else f"<#{int(ref_id)}> (`{ref_id}`)"
+  embed = discord.Embed(
+    title=f"⚠️ Unhappy {label} Feedback Alert ({int(score)}/5)",
+    description=f"**AI Summary:** {ai_summary}",
+    colour=_theme_colour("danger"),
+    timestamp=discord.utils.utcnow(),
+  )
+  embed.add_field(name=label, value=ref_text, inline=True)
+  embed.add_field(name="Customer", value=f"<@{customer_id}> (`{customer_id}`)", inline=True)
+  embed.add_field(name="Assigned Staff", value=f"<@{staff_id}>" if staff_id else "Unassigned", inline=True)
+  embed.add_field(name="Customer Comment", value=clean_comment or "*No comment provided*", inline=False)
+  embed.set_footer(text="Nebula Manager • Low-Rating Feedback Monitor")
+  try:
+    await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+    return True
+  except discord.HTTPException as exc:
+    print(f"[FEEDBACK ALERT] Delivery failed for guild {guild.id}: {type(exc).__name__}: {exc}")
+    return False
+
+
 async def notify_order_customer(guild, customer_id, order_id, title, description, colour=None):
   """Send a consistent DM when an order's staff ownership/status changes."""
   customer = guild.get_member(customer_id) if guild else None
@@ -1586,18 +1672,69 @@ class ShopOrdersCog(commands.Cog):
         return await ctx.reply("Order not found.")
       await ctx.reply(f"⚑ Order **#{order_id}** priority set to **{priority}**.")
 
-    @commands.command(name="orderfeedback", help="View private order feedback; staff only.")
+    @commands.command(name="orderfeedback", help="View feedback (`$orderfeedback <order_id>`) or submit a rating (`$orderfeedback <order_id> <1-5> <review>`).")
     @commands.guild_only()
-    async def order_feedback_view(self, ctx, order_id: int):
-      await ensure_mod(ctx,"manage_channels")
-      row=database.db.execute("SELECT score,comment,customer_id,staff_id,created_at FROM order_feedback WHERE order_id=? AND guild_id=?",(order_id,ctx.guild.id)).fetchone()
-      if not row:
-        return await ctx.reply("No feedback recorded for that order.")
-      score,comment,customer,staff,created=row
-      embed=discord.Embed(title=f"⭐ Feedback for Order #{order_id}",description=f"Rating: **{score}/5**\nComment: {comment or 'No comment'}",colour=_theme_colour("accent_primary"))
-      embed.add_field(name="Customer",value=f"<@{customer}>",inline=True)
-      embed.add_field(name="Assigned staff",value=f"<@{staff}>" if staff else "Not recorded",inline=True)
-      embed.timestamp=datetime.fromtimestamp(created,timezone.utc)
+    async def order_feedback_view(self, ctx, order_id: int, rating: Optional[int] = None, *, comment: str = ""):
+      if rating is None:
+        await ensure_mod(ctx,"manage_channels")
+        row=database.db.execute("SELECT score,comment,customer_id,staff_id,created_at FROM order_feedback WHERE order_id=? AND guild_id=?",(order_id,ctx.guild.id)).fetchone()
+        if not row:
+          return await ctx.reply("No feedback recorded for that order.")
+        score,saved_comment,customer,staff,created=row
+        embed=discord.Embed(title=f"⭐ Feedback for Order #{order_id}",description=f"Rating: **{score}/5**\nComment: {saved_comment or 'No comment'}",colour=_theme_colour("accent_primary"))
+        embed.add_field(name="Customer",value=f"<@{customer}>",inline=True)
+        embed.add_field(name="Assigned staff",value=f"<@{staff}>" if staff else "Not recorded",inline=True)
+        embed.timestamp=datetime.fromtimestamp(created,timezone.utc)
+        return await ctx.reply(embed=embed)
+
+      if rating < 1 or rating > 5:
+        raise commands.BadArgument("Rating must be a number between 1 and 5.")
+      order_row = database.db.execute(
+        "SELECT customer_id, claimed_by, completed_by FROM shop_orders WHERE id=? AND guild_id=?",
+        (order_id, ctx.guild.id),
+      ).fetchone()
+      if not order_row:
+        return await ctx.reply(f"❌ Order **#ORD-{order_id:04d}** was not found in this server.")
+      customer_id, claimed_by, completed_by = order_row
+      if ctx.author.id != customer_id and not is_manager(ctx.author):
+        return await ctx.reply("⛔ Only the customer who placed this order (or a manager) can submit feedback for it.")
+      staff_id = completed_by or claimed_by
+      clean_comment = (comment or "").strip()[:800]
+      now_ts = time.time()
+      database.db.execute(
+        "INSERT INTO order_feedback(order_id,guild_id,customer_id,staff_id,score,comment,created_at) "
+        "VALUES (?,?,?,?,?,?,?) "
+        "ON CONFLICT(order_id) DO UPDATE SET score=excluded.score, comment=excluded.comment, staff_id=excluded.staff_id, created_at=excluded.created_at",
+        (order_id, ctx.guild.id, customer_id, staff_id, int(rating), clean_comment, now_ts),
+      )
+      database.db.commit()
+
+      alert_sent = False
+      if int(rating) <= 2:
+        alert_sent = await send_low_feedback_alert(
+          ctx.guild,
+          kind="order",
+          ref_id=order_id,
+          customer_id=customer_id,
+          staff_id=staff_id,
+          score=int(rating),
+          comment=clean_comment,
+        )
+
+      embed = discord.Embed(
+        title=f"⭐ Feedback Saved • #ORD-{order_id:04d}",
+        description=f"Rating: **{'⭐' * int(rating)} ({int(rating)}/5)**\nComment: {clean_comment or 'No comment'}",
+        colour=_theme_colour("danger" if int(rating) <= 2 else "success"),
+        timestamp=datetime.fromtimestamp(now_ts, timezone.utc),
+      )
+      if int(rating) <= 2:
+        embed.set_footer(
+          text="Staff have been alerted to review this issue."
+          if alert_sent
+          else "Saved privately — set $setlogchannel staff #channel to enable alerts."
+        )
+      else:
+        embed.set_footer(text="Thank you for your feedback on Nebula Shop!")
       await ctx.reply(embed=embed)
 
     @commands.hybrid_command(name="orderlist", description="List recent shop orders.")
