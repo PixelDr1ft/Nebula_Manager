@@ -1065,7 +1065,7 @@ def test_modular_architecture_cogs_listeners_views_and_paths(bot_mod, tmp_path, 
     }
     assert expected_cogs == set(bot_mod.bot.cogs.keys())
     assert len(bot_mod.bot.persistent_views) >= 5
-    assert (REPO_ROOT / "Nebula_manager.backup.py").is_file()
+    assert not (REPO_ROOT / "Nebula_manager.backup.py").exists()
 
     # Cogs must use @commands.Cog.listener(...) rather than @bot.listen/@bot.event
     for cog_file in sorted((REPO_ROOT / "cogs").glob("*.py")):
