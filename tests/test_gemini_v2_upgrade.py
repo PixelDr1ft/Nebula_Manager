@@ -419,3 +419,129 @@ def test_v2_transcript_extraction_and_summary_attribution(v2_bot):
         assert "500 members" in txt_out and "[No text content]" not in txt_out
 
     asyncio.run(_run_tx())
+
+
+def test_smart_model_routing_and_privacy_safe_order_lookup(v2_bot):
+    import database
+    from cogs import ai_assistant
+
+    available = [
+        "gemini-3.5-flash-lite",
+        "gemini-helium",
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.6-flash",
+        "gemini-3.7-flash",
+    ]
+    assert ai_assistant._rank_gemini_models(available, tier="fast")[0] == "gemini-3.5-flash-lite"
+    assert ai_assistant._rank_gemini_models(available, tier="strong")[0] == "gemini-helium"
+    assert ai_assistant._should_use_strong_model("hi") is False
+    assert ai_assistant._should_use_strong_model("where is my order #12?") is True
+    assert ai_assistant._should_use_strong_model("hello", has_vision=True) is True
+    assert ai_assistant._should_use_strong_model("explain refund policy") is True
+    assert ai_assistant._should_use_strong_model("note", system_override="custom") is True
+
+    # Seed isolated orders for two different customers
+    database.db.execute("DELETE FROM shop_orders WHERE guild_id=444555")
+    cur1 = database.db.execute(
+        "INSERT INTO shop_orders (guild_id, customer_id, channel_id, item, budget, status, priority, created_at) "
+        "VALUES (444555, 1001, 11, 'Secret Item A', '$25', 'Pending', 'High', 1700000000.0)"
+    )
+    oid_a = cur1.lastrowid
+    cur2 = database.db.execute(
+        "INSERT INTO shop_orders (guild_id, customer_id, channel_id, item, budget, status, priority, created_at) "
+        "VALUES (444555, 2002, 11, 'Private Item B', '$99', 'Claimed', 'Urgent', 1700000100.0)"
+    )
+    oid_b = cur2.lastrowid
+    database.db.commit()
+
+    guild = SimpleNamespace(id=444555, name="QA Shop", get_member=lambda uid: None)
+    cust_a = SimpleNamespace(id=1001, display_name="CustA", name="custa", roles=[], guild_permissions=discord.Permissions.none())
+    staff_mem = MagicMock(spec=discord.Member)
+    staff_mem.id = 9001
+    staff_mem.guild = guild
+    staff_mem.display_name = "StaffMem"
+    staff_mem.name = "staffmem"
+    staff_mem.roles = []
+    staff_mem.guild_permissions = discord.Permissions(manage_channels=True)
+
+    # Regular customer asking for their own order -> sees Item A
+    ctx_own = ai_assistant._build_ai_order_context(guild, cust_a, f"status of order #{oid_a}")
+    assert "Secret Item A" in ctx_own
+    assert "Private Item B" not in ctx_own
+
+    # Regular customer probing another customer's order ID -> MUST NOT leak!
+    ctx_other = ai_assistant._build_ai_order_context(guild, cust_a, f"status of order #{oid_b}")
+    assert "Private Item B" not in ctx_other
+    assert "$99" not in ctx_other
+    assert "couldn't find that order on their account" in ctx_other
+
+    # Staff asking for order #B or pending queue -> sees both!
+    ctx_staff = ai_assistant._build_ai_order_context(guild, staff_mem, f"status of order #{oid_b}")
+    assert "Private Item B" in ctx_staff
+    ctx_queue = ai_assistant._build_ai_order_context(guild, staff_mem, "pending orders?")
+    assert "Secret Item A" in ctx_queue and "Private Item B" in ctx_queue
+
+
+def test_low_feedback_alert_and_orderfeedback_submission(v2_bot, monkeypatch):
+    import database
+    from cogs import ai_assistant, shop_orders
+
+    database.db.execute("DELETE FROM shop_orders WHERE guild_id=666777")
+    database.db.execute("DELETE FROM order_feedback WHERE guild_id=666777")
+    database.db.execute("DELETE FROM bot_log_channels WHERE guild_id=666777")
+    cur = database.db.execute(
+        "INSERT INTO shop_orders (guild_id, customer_id, channel_id, item, budget, status, claimed_by, created_at) "
+        "VALUES (666777, 3003, 12, 'Discord Nitro', '$10', 'Completed', 8008, 1700000200.0)"
+    )
+    oid = cur.lastrowid
+    database.db.execute(
+        "INSERT INTO bot_log_channels (guild_id, kind, channel_id) VALUES (666777, 'staff', 555444)"
+    )
+    database.db.commit()
+
+    staff_ch = MagicMock(spec=discord.TextChannel)
+    staff_ch.id = 555444
+    staff_ch.send = AsyncMock()
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 666777
+    guild.owner_id = 1390380473913573426
+    guild.get_channel = MagicMock(return_value=staff_ch)
+
+    monkeypatch.setattr(ai_assistant, "_generate_ai_writer_text", AsyncMock(return_value="Delivery took too long and lacked updates."))
+
+    async def _exercise():
+        cog = shop_orders.ShopOrdersCog(v2_bot.bot)
+
+        # Unrelated user cannot submit feedback on another customer's order
+        stranger = MagicMock(spec=discord.Member)
+        stranger.id = 4004
+        stranger.guild = guild
+        stranger.roles = []
+        stranger.guild_permissions = discord.Permissions.none()
+        s_ctx = MagicMock(guild=guild, author=stranger, reply=AsyncMock())
+        await cog.order_feedback_view.callback(cog, s_ctx, oid, 1, comment="fake")
+        assert "Only the customer" in s_ctx.reply.call_args.args[0]
+        staff_ch.send.assert_not_awaited()
+
+        # Customer submits 1/5 -> saves feedback AND fires staff alert with AI summary!
+        cust = MagicMock(spec=discord.Member)
+        cust.id = 3003
+        cust.guild = guild
+        cust.roles = []
+        cust.guild_permissions = discord.Permissions.none()
+        c_ctx = MagicMock(guild=guild, author=cust, reply=AsyncMock())
+        await cog.order_feedback_view.callback(cog, c_ctx, oid, 1, comment="Waited 3 hours with no reply")
+        assert staff_ch.send.await_count == 1
+        sent_embed = staff_ch.send.call_args.kwargs["embed"]
+        assert "1/5" in sent_embed.title
+        assert "Delivery took too long" in sent_embed.description
+
+        # Customer submits 5/5 -> updates DB, does NOT alert staff!
+        staff_ch.send.reset_mock()
+        await cog.order_feedback_view.callback(cog, c_ctx, oid, 5, comment="All fixed now, great!")
+        staff_ch.send.assert_not_awaited()
+        row = database.db.execute("SELECT score FROM order_feedback WHERE order_id=?", (oid,)).fetchone()
+        assert row == (5,)
+
+    asyncio.run(_exercise())

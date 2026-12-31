@@ -9,9 +9,9 @@
 
 ## Events
 - `on_message` (line 1513)
-- `on_ready` (line 1903)
-- `on_command_error` (line 1981)
-- `on_guild_join` (line 2263)
+- `on_ready` (line 1868)
+- `on_command_error` (line 1946)
+- `on_guild_join` (line 2228)
 - `on_raw_reaction_add` (line 3777)
 - `on_raw_reaction_remove` (line 3805)
 
@@ -32,8 +32,8 @@
 - `HelpCommandSelectView` (discord.ui.View, line 628)
 - `LegacyEmbedPager` (discord.ui.View, line 743)
 - `HelpPager` (discord.ui.View, line 784)
-- `AIResponseLayoutView` (discord.ui.LayoutView, line 1736)
-- `TicketAISummaryLayoutView` (discord.ui.LayoutView, line 1875)
+- `AIResponseLayoutView` (discord.ui.LayoutView, line 1962)
+- `TicketAISummaryLayoutView` (discord.ui.LayoutView, line 2101)
 - `UserInfoView` (discord.ui.View, line 33)
 - `AuditLogPagerView` (discord.ui.View, line 149)
 - `HealthRefreshView` (discord.ui.View, line 365)
@@ -51,25 +51,25 @@
 - `EditSnipePagerView` (discord.ui.View, line 908)
 - `RemindersView` (discord.ui.View, line 1019)
 - `ReactionCheckView` (discord.ui.View, line 1257)
-- `OrderStaffActionView` (discord.ui.LayoutView, line 109)
-- `OrderTransferSelectView` (discord.ui.View, line 463)
-- `OrderTransferDecisionView` (discord.ui.View, line 506)
-- `OrderDetailsModal` (discord.ui.Modal, line 569)
-- `OrderPanelView` (discord.ui.View, line 677)
-- `NebulaPublicOrderPanel` (discord.ui.View, line 773)
-- `OrderListPagerView` (discord.ui.View, line 806)
-- `MyOrdersPagerView` (discord.ui.View, line 925)
-- `OrderFollowupPingStaffView` (discord.ui.View, line 1060)
-- `OrderFollowupView` (discord.ui.View, line 1093)
+- `OrderStaffActionView` (discord.ui.LayoutView, line 195)
+- `OrderTransferSelectView` (discord.ui.View, line 549)
+- `OrderTransferDecisionView` (discord.ui.View, line 592)
+- `OrderDetailsModal` (discord.ui.Modal, line 655)
+- `OrderPanelView` (discord.ui.View, line 763)
+- `NebulaPublicOrderPanel` (discord.ui.View, line 859)
+- `OrderListPagerView` (discord.ui.View, line 892)
+- `MyOrdersPagerView` (discord.ui.View, line 1011)
+- `OrderFollowupPingStaffView` (discord.ui.View, line 1146)
+- `OrderFollowupView` (discord.ui.View, line 1179)
 - `TicketRequestModal` (discord.ui.Modal, line 167)
 - `TicketPanelView` (discord.ui.View, line 265)
 - `ExchangeDirectionView` (discord.ui.View, line 280)
 - `MiddlemanTraderSelectView` (discord.ui.View, line 341)
 - `TicketAddMemberView` (discord.ui.View, line 603)
 - `TicketRenameModal` (discord.ui.Modal, line 608)
-- `TicketControlView` (discord.ui.LayoutView, line 638)
-- `TicketCloseCountdownView` (discord.ui.View, line 1193)
-- `TicketInactivityView` (discord.ui.View, line 1450)
+- `TicketControlView` (discord.ui.LayoutView, line 679)
+- `TicketCloseCountdownView` (discord.ui.View, line 1263)
+- `TicketInactivityView` (discord.ui.View, line 1520)
 
 ## SQLite Tables
 `action_log_channels`, `active_polls`, `activity_config`, `activity_roles`, `activity_stats`, `afk_status`, `ai_chat_history`, `ai_disabled_targets`, `ai_settings`, `autoreactors`, `autoresets`, `autoresponders`, `blocked_terms`, `bot_log_channels`, `command_roles`, `command_usage_stats`, `custom_command_aliases`, `edited_message_cache`, `error_alert_config`, `giveaway_entries`, `giveaways`, `guild_settings`, `litecoin_addresses`, `lockdown_snapshots`, `locked_commands`, `mass_vacation_snapshots`, `moderator_action_stats`, `nebula_audit_events`, `number_guess_cooldowns`, `number_guess_daily`, `number_guess_games`, `number_guess_points`, `number_guess_scores`, `number_guess_wins`, `order_dm_preferences`, `order_feedback`, `order_ticket_staff`, `order_transfers`, `poll_votes`, `reaction_roles`, `reminders`, `restock_history`, `restock_role_settings`, `restock_settings`, `role_messages`, `shop_blacklist`, `shop_inventory`, `shop_orders`, `shop_payments`, `shop_promo_rules`, `sticky_messages`, `stupid_messages`, `suggestion_settings`, `tempbans`, `temporary_roles`, `ticket_activity`, `ticket_alert_history`, `ticket_banners`, `ticket_config`, `ticket_feedback`, `ticket_hold`, `ticket_kind_categories`, `ticket_ping_cooldowns`, `ticket_ping_roles`, `ticket_settings`, `ticket_staff_activity`, `ticket_staff_performance_events`, `ticket_staff_performance_settings`, `tickets`, `ttt_player_stats`, `ttt_settings`, `ultraimmune_roles`, `vacation_snapshots`, `welcome_preferences`
@@ -222,7 +222,7 @@
 | `mute` | prefix | - | member, duration, reason | `moderate_members` | 🛡️ Moderation |
 | `mvac` | prefix | - | - | `moderate_members` | Uncategorized |
 | `ordercancel` | prefix | - | order_id, reason | `manage_channels` | 🛒 Shop & Orders |
-| `orderfeedback` | prefix | - | order_id | `use_application_commands` | 🛒 Shop & Orders |
+| `orderfeedback` | prefix | - | order_id, rating, comment | `use_application_commands` | 🛒 Shop & Orders |
 | `orderinfo` | prefix | - | order_id | `manage_channels` | 🛒 Shop & Orders |
 | `orderpanel` | prefix | - | - | `manage_guild` | 🛒 Shop & Orders |
 | `ordersearch` | prefix | orderhistory | member | `use_application_commands` | 🛒 Shop & Orders |
