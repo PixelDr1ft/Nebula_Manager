@@ -42,7 +42,7 @@ GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/"
 
 PREFERRED_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
-STRONG_GEMINI_MODEL = "gemini-helium"
+STRONG_GEMINI_MODEL = "gemini-3.7-flash"
 
 AI_REQUEST_TIMEOUT_SECONDS = 15.0
 
@@ -282,11 +282,11 @@ def _rank_gemini_models(available_models: list[str], tier: str = "fast") -> list
     if tier == "strong":
       if lowered == STRONG_GEMINI_MODEL:
         tier_rank = 0
-      elif lowered == "gemini-3.7-flash":
-        tier_rank = 1
       elif lowered == "gemini-3.6-flash":
-        tier_rank = 2
+        tier_rank = 1
       elif lowered == "gemini-3.5-flash":
+        tier_rank = 2
+      elif lowered == "gemini-helium":
         tier_rank = 3
       elif lowered == PREFERRED_GEMINI_MODEL:
         tier_rank = 4
@@ -1713,6 +1713,13 @@ async def _run_ai_completion(
               f"⏳ {provider_label} quota is exhausted or set to limit 0 for the configured model(s) (HTTP 429). "
               "Check your API quota/rate limits or try again later."
             )
+
+        if status_code in {408, 504} and has_next_model:
+          print(
+            f"[AI FALLBACK] status={status_code} model={model_name} "
+            f"switching_to={candidate_models[model_index + 1]} response={safe_details}"
+          )
+          break
 
         if attempt < AI_TRANSIENT_MAX_ATTEMPTS:
           delay = _retry_delay_for_attempt(exc, attempt)
