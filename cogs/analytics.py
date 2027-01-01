@@ -11,6 +11,7 @@ import math
 import os
 import random
 import re
+import shutil
 import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
@@ -303,6 +304,315 @@ async def auto_backup_worker():
       print(f"[AUTO BACKUP] Saved SQLite backup: {os.path.basename(saved)}")
     except Exception as exc:
       print(f"[AUTO BACKUP ERROR] {type(exc).__name__}: {exc}")
+    await asyncio.sleep(86400)
+
+
+_EXPECTED_COGS = (
+  "AIAssistantCog",
+  "AnalyticsCog",
+  "GamesCog",
+  "LTCWalletCog",
+  "ModerationCog",
+  "ShopOrdersCog",
+  "TicketsCog",
+)
+
+_EXPECTED_WORKERS = (
+  "_autoreset_task",
+  "_ticket_inactivity_task",
+  "_dashboard_heartbeat_task",
+  "_auto_backup_task",
+)
+
+
+def _read_process_rss_mb() -> Optional[float]:
+  """Read Linux container RSS memory (Enzonic) in MB; returns None on unsupported OS."""
+  try:
+    with open("/proc/self/status", "r", encoding="utf-8") as fh:
+      for line in fh:
+        if line.startswith("VmRSS:"):
+          parts = line.split()
+          if len(parts) >= 2 and parts[1].isdigit():
+            return int(parts[1]) / 1024.0
+  except OSError:
+    return None
+  return None
+
+
+async def run_daily_checkup(*, check_gemini: bool = True) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+  """Run a full 24h cloud diagnostic across Discord, Cogs, workers, SQLite, hosting, and Gemini AI."""
+  issues: list[tuple[str, str]] = []
+  ok_notes: list[tuple[str, str]] = []
+  now = time.time()
+
+  # 1. Gateway & latency
+  if not bot.is_ready():
+    issues.append(("Discord Gateway", "Bot reports `is_ready() == False`."))
+  else:
+    raw_lat = bot.latency
+    if raw_lat is None or math.isnan(raw_lat) or math.isinf(raw_lat):
+      issues.append(("Discord Latency", "Gateway latency returned an invalid value."))
+    else:
+      lat_ms = round(raw_lat * 1000)
+      if lat_ms > 500:
+        issues.append(("High Latency", f"Gateway latency is `{lat_ms}ms` (threshold: `500ms`)."))
+      else:
+        ok_notes.append(("Gateway", f"Connected (`{lat_ms}ms`)"))
+
+  # 2. Cogs & persistent views
+  loaded_cogs = set(bot.cogs.keys())
+  missing_cogs = sorted(set(_EXPECTED_COGS) - loaded_cogs)
+  if missing_cogs:
+    issues.append(("Missing Cogs", f"Unloaded Cog(s): {', '.join(missing_cogs)}"))
+  else:
+    ok_notes.append(("Cogs", f"All {len(_EXPECTED_COGS)} Cogs loaded"))
+
+  pview_count = len(getattr(bot, "persistent_views", ()) or ())
+  if pview_count < 5:
+    issues.append(("Persistent Views", f"Only `{pview_count}` persistent view(s) registered (expected ≥ 5)."))
+  else:
+    ok_notes.append(("Persistent Views", f"`{pview_count}` registered"))
+
+  # 3. Background tasks alive
+  dead_workers = []
+  for attr in _EXPECTED_WORKERS:
+    task = getattr(bot, attr, None)
+    if task is None or task.done():
+      dead_workers.append(attr)
+  if dead_workers:
+    issues.append(("Stopped Workers", f"Background task(s) not running: {', '.join(dead_workers)}"))
+  else:
+    ok_notes.append(("Workers", f"All {len(_EXPECTED_WORKERS)} core tasks running"))
+
+  # 4. SQLite integrity, WAL mode, backups & heartbeat
+  try:
+    integrity = database.db.execute("PRAGMA integrity_check").fetchone()[0]
+    if str(integrity).casefold() != "ok":
+      issues.append(("SQLite Integrity", f"`PRAGMA integrity_check` returned `{integrity}`."))
+    else:
+      journal = str(database.db.execute("PRAGMA journal_mode").fetchone()[0]).casefold()
+      if journal != "wal":
+        issues.append(("SQLite WAL Mode", f"Expected `wal`, got `{journal}`."))
+      else:
+        ok_notes.append(("SQLite", "Integrity `ok` • `WAL` active"))
+  except Exception as exc:
+    issues.append(("SQLite Error", f"Failed integrity check: `{type(exc).__name__}: {exc}`"))
+
+  backup_dir = os.path.join(os.path.dirname(database.DB_PATH), ".nebula_backups")
+  if os.path.isdir(backup_dir):
+    backups = sorted(
+      f for f in os.listdir(backup_dir)
+      if f.startswith("moderation-") and f.endswith(".sqlite3")
+    )
+    if not backups:
+      issues.append(("SQLite Backup", "No backups found in `.nebula_backups`."))
+    else:
+      latest_path = os.path.join(backup_dir, backups[-1])
+      age_hours = (now - os.path.getmtime(latest_path)) / 3600.0
+      if age_hours > 36:
+        issues.append(("Stale Backup", f"Latest backup `{backups[-1]}` is `{age_hours:.1f}h` old (> 36h)."))
+      else:
+        ok_notes.append(("Latest Backup", f"`{backups[-1]}` (`{age_hours:.1f}h` old)"))
+  else:
+    issues.append(("SQLite Backup", "`.nebula_backups` directory does not exist."))
+
+  hb_path = os.path.join(database._PROJECT_ROOT, "dashboard_heartbeat.json")
+  if os.path.isfile(hb_path):
+    hb_age_s = now - os.path.getmtime(hb_path)
+    if hb_age_s > 300:
+      issues.append(("Heartbeat Stale", f"`dashboard_heartbeat.json` last updated `{int(hb_age_s)}s` ago."))
+    else:
+      ok_notes.append(("Heartbeat", f"Updated `{int(hb_age_s)}s` ago"))
+
+  # 5. Hosting memory & disk
+  rss_mb = _read_process_rss_mb()
+  if rss_mb is not None:
+    if rss_mb >= 410.0:
+      issues.append(("High Memory", f"Process RAM is `{rss_mb:.1f} MB` (near 512 MB Enzonic limit)."))
+    else:
+      ok_notes.append(("Memory (RSS)", f"`{rss_mb:.1f} MB` / 512 MB"))
+  try:
+    usage = shutil.disk_usage(database._PROJECT_ROOT)
+    free_mb = usage.free / (1024.0 * 1024.0)
+    used_pct = (usage.used / usage.total * 100.0) if usage.total else 0.0
+    if free_mb < 150.0 or used_pct >= 90.0:
+      issues.append(("Low Disk Space", f"Only `{free_mb:.0f} MB` free (`{used_pct:.1f}%` used)."))
+    else:
+      ok_notes.append(("Disk Space", f"`{free_mb:.0f} MB` free (`{used_pct:.1f}%` used)"))
+  except OSError:
+    pass
+
+  # 6. Configured Discord channels & permissions
+  checked_channels = 0
+  broken_channels: list[str] = []
+  for guild in list(getattr(bot, "guilds", ()) or ()):
+    me = getattr(guild, "me", None)
+    if me is None and getattr(bot, "user", None) is not None:
+      me = guild.get_member(bot.user.id)
+    checks: list[tuple[str, int, bool]] = []
+    t_row = database.db.execute("SELECT log_channel_id FROM ticket_config WHERE guild_id=?", (guild.id,)).fetchone()
+    if t_row and t_row[0]:
+      checks.append(("ticketlog", int(t_row[0]), True))
+    for kind, cid in database.db.execute("SELECT kind, channel_id FROM bot_log_channels WHERE guild_id=?", (guild.id,)).fetchall():
+      if cid:
+        checks.append((f"log:{kind}", int(cid), False))
+    a_row = database.db.execute("SELECT moderation_channel_id, role_channel_id FROM action_log_channels WHERE guild_id=?", (guild.id,)).fetchone()
+    if a_row:
+      if a_row[0]:
+        checks.append(("modchannel", int(a_row[0]), False))
+      if a_row[1]:
+        checks.append(("rolechannel", int(a_row[1]), False))
+    g_row = database.db.execute("SELECT modlog_channel_id, welcome_channel_id FROM guild_settings WHERE guild_id=?", (guild.id,)).fetchone()
+    if g_row:
+      if g_row[0]:
+        checks.append(("modlog", int(g_row[0]), False))
+      if g_row[1]:
+        checks.append(("welcome", int(g_row[1]), False))
+    r_row = database.db.execute("SELECT channel_id FROM restock_settings WHERE guild_id=?", (guild.id,)).fetchone()
+    if r_row and r_row[0]:
+      checks.append(("restock", int(r_row[0]), False))
+    s_row = database.db.execute("SELECT channel_id FROM suggestion_settings WHERE guild_id=?", (guild.id,)).fetchone()
+    if s_row and s_row[0]:
+      checks.append(("suggestions", int(s_row[0]), False))
+
+    for label, cid, need_attach in checks:
+      checked_channels += 1
+      ch = guild.get_channel(cid)
+      if ch is None:
+        broken_channels.append(f"`{guild.name}` • {label} (`{cid}` deleted/missing)")
+        continue
+      if me is not None and hasattr(ch, "permissions_for"):
+        perms = ch.permissions_for(me)
+        missing_p = []
+        if not perms.view_channel:
+          missing_p.append("View")
+        if not perms.send_messages:
+          missing_p.append("Send")
+        if need_attach and not perms.attach_files:
+          missing_p.append("Attach")
+        if missing_p:
+          broken_channels.append(f"`{guild.name}` • {label} (<#{cid}> missing {'/'.join(missing_p)})")
+
+  if broken_channels:
+    issues.append(("Broken Log/Config Channels", "\n".join(broken_channels[:8])))
+  else:
+    ok_notes.append(("Configured Channels", f"`{checked_channels}` checked, all valid"))
+
+  # 7. Overdue scheduled DB items
+  overdue_giveaways = database.db.execute(
+    "SELECT COUNT(*) FROM giveaways WHERE ended=0 AND ends_at<?", (now - 300,)
+  ).fetchone()[0]
+  overdue_reminders = database.db.execute(
+    "SELECT COUNT(*) FROM reminders WHERE remind_at<?", (now - 600,)
+  ).fetchone()[0]
+  overdue_tempbans = database.db.execute(
+    "SELECT COUNT(*) FROM tempbans WHERE unban_at<?", (now - 600,)
+  ).fetchone()[0]
+  overdue_parts = []
+  if overdue_giveaways:
+    overdue_parts.append(f"`{overdue_giveaways}` giveaway(s)")
+  if overdue_reminders:
+    overdue_parts.append(f"`{overdue_reminders}` reminder(s)")
+  if overdue_tempbans:
+    overdue_parts.append(f"`{overdue_tempbans}` tempban(s)")
+  if overdue_parts:
+    issues.append(("Overdue Tasks", "Stuck past schedule: " + ", ".join(overdue_parts)))
+  else:
+    ok_notes.append(("Scheduled Items", "No overdue giveaways, reminders, or tempbans"))
+
+  # 8. Gemini AI key & discovery check
+  if check_gemini:
+    api_key = (os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
+    if not api_key:
+      issues.append(("Gemini AI", "`GEMINI_API_KEY` is missing."))
+    else:
+      try:
+        from cogs import ai_assistant as _ai_mod
+        base_url = _ai_mod._normalize_ai_base_url(os.getenv("GEMINI_BASE_URL") or "", True)
+        client, client_key = _ai_mod._get_ai_client(api_key, base_url)
+        _ai_mod._ai_available_models.pop(client_key, None)
+        models = await _ai_mod._fetch_available_gemini_models(client, client_key, base_url)
+        if not models:
+          issues.append(("Gemini AI", "Model discovery returned an empty list."))
+        else:
+          ok_notes.append(("Gemini AI", f"API reachable (`{len(models)}` models)"))
+      except Exception as exc:
+        issues.append(("Gemini AI", f"Health probe failed: `{str(exc)[:220]}`"))
+
+  # 9. Runtime errors captured in last 24h
+  cutoff = now - 86400
+  recent_errors = [ev for ev in getattr(bot_core, "_runtime_error_events", ()) if ev[0] >= cutoff]
+  if recent_errors:
+    lines = [f"• `{src}` — `{etype}`: {msg[:90]}" for _, src, etype, msg in recent_errors[-5:]]
+    issues.append((f"Runtime Errors (24h: {len(recent_errors)})", "\n".join(lines)))
+  else:
+    ok_notes.append(("Runtime Errors (24h)", "None recorded"))
+
+  return issues, ok_notes
+
+
+def _build_checkup_embed(issues: list[tuple[str, str]], ok_notes: list[tuple[str, str]], *, automated: bool = False) -> discord.Embed:
+  has_issues = bool(issues)
+  title = (
+    f"🚨 Nebula 24h Checkup • {len(issues)} Issue(s) Found"
+    if has_issues
+    else "✅ Nebula 24h Checkup • All Systems Healthy"
+  )
+  embed = discord.Embed(
+    title=title,
+    description=(
+      "Automated cloud health scan detected issue(s) requiring attention."
+      if (has_issues and automated)
+      else ("Issues detected during system checkup." if has_issues else "No bugs, errors, or issues found across Discord, SQLite, workers, or AI.")
+    ),
+    colour=_theme_colour("danger" if has_issues else "success"),
+    timestamp=discord.utils.utcnow(),
+  )
+  for name, val in issues[:10]:
+    embed.add_field(name=f"⚠️ {name}", value=str(val)[:1000], inline=False)
+  if ok_notes:
+    summary = "\n".join(f"• **{name}:** {val}" for name, val in ok_notes[:12])
+    embed.add_field(name="✅ Passing Checks", value=summary[:1000], inline=False)
+  embed.set_footer(text="Nebula Manager • 24h Enzonic Cloud Monitor • Toggle DMs: $erroralerton / $erroralertoff")
+  return embed
+
+
+async def send_daily_checkup_dm_if_needed(*, force_dm: bool = False) -> bool:
+  """Run checkup and DM the owner ONLY if issues are found (unless force_dm=True)."""
+  enabled, owner_id = database._get_error_alert_settings()
+  if not enabled and not force_dm:
+    return False
+  issues, ok_notes = await run_daily_checkup()
+  if not issues and not force_dm:
+    print(f"[CHECKUP OK] All {len(ok_notes)} checks healthy — no DM sent.", flush=True)
+    return False
+  owner_user = bot.get_user(owner_id)
+  if owner_user is None:
+    try:
+      owner_user = await bot.fetch_user(owner_id)
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+      owner_user = None
+  if owner_user is None:
+    print(f"[CHECKUP WARNING] Could not resolve owner user {owner_id} for DM.", flush=True)
+    return False
+  try:
+    await owner_user.send(embed=_build_checkup_embed(issues, ok_notes, automated=True))
+    print(f"[CHECKUP DM SENT] Sent {len(issues)} issue(s) to owner {owner_id}.", flush=True)
+    return True
+  except (discord.Forbidden, discord.HTTPException) as exc:
+    print(f"[CHECKUP DM FAILED] {type(exc).__name__}: {exc}", flush=True)
+    return False
+
+
+async def daily_checkup_worker():
+  """Runs every 24h on Enzonic (even when the user's laptop is OFF); DMs owner only if issues exist."""
+  await bot.wait_until_ready()
+  await asyncio.sleep(60)
+  while not bot.is_closed():
+    try:
+      await send_daily_checkup_dm_if_needed()
+    except Exception as exc:
+      print(f"[CHECKUP ERROR] {type(exc).__name__}: {exc}", flush=True)
     await asyncio.sleep(86400)
 
 def _build_health_embed(guild: Optional[discord.Guild] = None, *, startup: bool = False) -> discord.Embed:
@@ -1079,6 +1389,15 @@ class AnalyticsCog(commands.Cog):
       view = HealthRefreshView(ctx.author.id, ctx.guild)
       sent = await ctx.reply(embed=embed, view=view, mention_author=False)
       view.message = sent
+
+    @commands.command(name="checkup", help="Owner only: run the full 24h Discord/Enzonic/DB/AI bug checkup right now.")
+    async def checkup_command(self, ctx):
+      owner_id = database._get_error_alert_settings()[1]
+      if ctx.author.id != owner_id and not (ctx.guild is not None and is_main_owner(ctx.author)):
+        return await ctx.reply("⛔ Only the bot owner can run the full checkup.", mention_author=False)
+      async with ctx.typing():
+        issues, ok_notes = await run_daily_checkup()
+      await ctx.reply(embed=_build_checkup_embed(issues, ok_notes, automated=False), mention_author=False)
 
     @commands.command(name="activitysetup", help="Create default activity milestone roles and enable auto-assignment.")
     @commands.guild_only()
