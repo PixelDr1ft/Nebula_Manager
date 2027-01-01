@@ -1,19 +1,19 @@
 # Nebula Manager — Phase 4 QA Baseline Audit
 
 - **Source:** `Nebula_manager.py`
-- **Total Commands:** 254 (132 prefix, 98 hybrid, 24 slash)
+- **Total Commands:** 255 (133 prefix, 98 hybrid, 24 slash)
 - **Event Handlers:** 6
 - **UI Views & Modals:** 43
-- **Background Tasks:** 11
+- **Background Tasks:** 12
 - **SQLite Tables:** 74
 
 ## Events
 - `on_message` (line 1513)
 - `on_ready` (line 1868)
-- `on_command_error` (line 1946)
-- `on_guild_join` (line 2228)
-- `on_raw_reaction_add` (line 3912)
-- `on_raw_reaction_remove` (line 3940)
+- `on_command_error` (line 1949)
+- `on_guild_join` (line 2242)
+- `on_raw_reaction_add` (line 3920)
+- `on_raw_reaction_remove` (line 3948)
 
 ## Background Tasks
 - `_prewarm_gemini_models(`
@@ -22,6 +22,7 @@
 - `auto_backup_worker(`
 - `autoreset_worker(`
 - `close_after_duration(`
+- `daily_checkup_worker(`
 - `dashboard_heartbeat_worker(`
 - `delayed_hint(`
 - `runner(`
@@ -35,10 +36,10 @@
 - `HelpPager` (discord.ui.View, line 784)
 - `AIResponseLayoutView` (discord.ui.LayoutView, line 1974)
 - `TicketAISummaryLayoutView` (discord.ui.LayoutView, line 2113)
-- `UserInfoView` (discord.ui.View, line 33)
-- `AuditLogPagerView` (discord.ui.View, line 149)
-- `HealthRefreshView` (discord.ui.View, line 365)
-- `ActivityLeaderboardView` (discord.ui.View, line 473)
+- `UserInfoView` (discord.ui.View, line 34)
+- `AuditLogPagerView` (discord.ui.View, line 150)
+- `HealthRefreshView` (discord.ui.View, line 675)
+- `ActivityLeaderboardView` (discord.ui.View, line 783)
 - `NumberedPollView` (discord.ui.View, line 28)
 - `GiveawayView` (discord.ui.View, line 287)
 - `TicTacToeView` (discord.ui.View, line 557)
@@ -47,12 +48,12 @@
 - `TicTacToeChallenge` (discord.ui.View, line 974)
 - `LTCWalletView` (discord.ui.View, line 115)
 - `ChannelDeleteCountdownView` (discord.ui.View, line 314)
-- `ModListPagerView` (discord.ui.View, line 472)
-- `SnipePagerView` (discord.ui.View, line 607)
-- `SnipeAllPagerView` (discord.ui.View, line 842)
-- `EditSnipePagerView` (discord.ui.View, line 939)
-- `RemindersView` (discord.ui.View, line 1050)
-- `ReactionCheckView` (discord.ui.View, line 1288)
+- `ModListPagerView` (discord.ui.View, line 480)
+- `SnipePagerView` (discord.ui.View, line 615)
+- `SnipeAllPagerView` (discord.ui.View, line 850)
+- `EditSnipePagerView` (discord.ui.View, line 947)
+- `RemindersView` (discord.ui.View, line 1058)
+- `ReactionCheckView` (discord.ui.View, line 1296)
 - `OrderStaffActionView` (discord.ui.LayoutView, line 195)
 - `OrderTransferSelectView` (discord.ui.View, line 549)
 - `OrderTransferDecisionView` (discord.ui.View, line 592)
@@ -76,7 +77,7 @@
 ## SQLite Tables
 `action_log_channels`, `active_polls`, `activity_config`, `activity_roles`, `activity_stats`, `afk_status`, `ai_chat_history`, `ai_disabled_targets`, `ai_settings`, `autoreactors`, `autoresets`, `autoresponders`, `blocked_terms`, `bot_log_channels`, `command_roles`, `command_usage_stats`, `custom_command_aliases`, `edited_message_cache`, `error_alert_config`, `giveaway_entries`, `giveaways`, `guild_settings`, `litecoin_addresses`, `lockdown_snapshots`, `locked_commands`, `mass_vacation_snapshots`, `moderator_action_stats`, `nebula_audit_events`, `number_guess_cooldowns`, `number_guess_daily`, `number_guess_games`, `number_guess_points`, `number_guess_scores`, `number_guess_wins`, `order_dm_preferences`, `order_feedback`, `order_ticket_staff`, `order_transfers`, `poll_votes`, `reaction_roles`, `reminders`, `restock_history`, `restock_role_settings`, `restock_settings`, `role_messages`, `shop_blacklist`, `shop_inventory`, `shop_orders`, `shop_payments`, `shop_promo_rules`, `sticky_messages`, `stupid_messages`, `suggestion_settings`, `tempbans`, `temporary_roles`, `ticket_activity`, `ticket_alert_history`, `ticket_banners`, `ticket_config`, `ticket_feedback`, `ticket_hold`, `ticket_kind_categories`, `ticket_ping_cooldowns`, `ticket_ping_roles`, `ticket_settings`, `ticket_staff_activity`, `ticket_staff_performance_events`, `ticket_staff_performance_settings`, `tickets`, `ttt_player_stats`, `ttt_settings`, `ultraimmune_roles`, `vacation_snapshots`, `welcome_preferences`
 
-## Command Inventory (254)
+## Command Inventory (255)
 | Name | Type | Aliases | Params | Permission | Category |
 |---|---|---|---|---|---|
 | `addy` | hybrid | - | member | `use_application_commands` | 💰 Litecoin |
@@ -200,6 +201,7 @@
 | `botconfig` | prefix | - | - | `use_application_commands` | ⚙️ Automation & Setup |
 | `botstatus` | prefix | - | - | `use_application_commands` | ⚙️ Automation & Setup |
 | `brandname` | prefix | - | name | `use_application_commands` | ⚙️ Automation & Setup |
+| `checkup` | prefix | - | - | `administrator` | 📊 Logging & Analytics |
 | `commandroles` | prefix | - | command_name | `manage_guild` | Uncategorized |
 | `convert` | prefix | - | expression | `use_application_commands` | Uncategorized |
 | `deafen` | prefix | - | member | `deafen_members` | Uncategorized |

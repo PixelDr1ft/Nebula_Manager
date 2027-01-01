@@ -399,7 +399,7 @@ def command_default_permission(command: commands.Command) -> str:
     "blacklist": "manage_guild", "unblacklist": "manage_guild", "ultraimmune": "manage_guild",
     "filter": "manage_guild", "autoreset": "manage_channels", "autorole": "manage_guild",
     "autoreact": "manage_guild", "autoresponder": "manage_guild", "welcome": "manage_guild",
-    "modchannel": "manage_guild", "rolechannel": "manage_guild", "sync": "manage_guild",
+    "modchannel": "manage_guild", "rolechannel": "manage_guild", "sync": "manage_guild", "checkup": "administrator",
     "paymentadd": "manage_guild", "paymenthistory": "manage_channels", "restock": "manage_guild", "restockai": "manage_messages",
     "orderpanel": "manage_guild", "orderdone": "manage_channels", "ordercancel": "manage_channels",
     "orderinfo": "manage_channels", "orders": "manage_channels", "orderstatus": "manage_channels",
@@ -1260,7 +1260,7 @@ async def help(ctx, *, category: Optional[str] = None):
     ("🎟️ Tickets", {'add', 'buy', 'cancelclose', 'close', 'hold', 'middleman', 'panel', 'panelbs', 'remove', 'sell', 'summaryai', 'support', 'supportpanel', 'ticketai', 'ticketcategory', 'ticketclaim', 'ticketclaimrole', 'ticketconfig', 'ticketkick', 'ticketlimit', 'ticketlimitoff', 'ticketlock', 'ticketlog', 'ticketpanel', 'ticketpingrole', 'ticketrename', 'ticketstats', 'ticketunclaim', 'ticketviewrole', 'ticketwelcome', 'transcript', 'transfer'}),
     ("🛒 Shop & Orders", {"restockchannel", "restockrole", "restock", "restockai", "shophealthai", "order", "orderpanel", "orderinfo", "ordercancel", "orderdone", "orderlist", "orderstatus", "orderstats", "myorders", "ordersearch", "orderhistory", "orderfeedback", "customer", "blacklist", "unblacklist", "blacklistcheck", "paymentadd", "paymenthistory", "paymentremove", "setorderpriority", "stopdmorder", "startdmorder", "dmorderstatus", "exchangepanel"}),
     ("💰 Litecoin", {"setaddy", "setaddress", "addy", "mybal", "bal", "ltcprice"}),
-    ("📊 Logging & Analytics", {"modchannel", "rolechannel", "modstats", "cmndstats", "cmdstats", "commandstats", "auditlog", "auditsearch", "auditai", "auditclear", "staffperformance", "staffstats", "staffleaderboard", "staffreport", "staffcompare", "staffhistory", "alertlog", "alertstats", "stats", "boosts"}),
+    ("📊 Logging & Analytics", {"modchannel", "rolechannel", "modstats", "cmndstats", "cmdstats", "commandstats", "auditlog", "auditsearch", "auditai", "auditclear", "staffperformance", "staffstats", "staffleaderboard", "staffreport", "staffcompare", "staffhistory", "alertlog", "alertstats", "stats", "boosts", "checkup"}),
     ("⚙️ Automation & Setup", {"aion", "aioff", "aistatus", "prefix", "brandname", "footertext", "commandalias", "commandlock", "commandunlock", "filter", "modlog", "welcome", "welcomeoff", "welcometext", "welcomeconfig", "autorole", "autoreset", "setlogchannel", "botconfig", "botstatus", "autoreact", "autoresponder", "sticky", "unsticky", "remind"}),
     ("🎮 Games & Community", {"ai", "rr", "poll", "pollai", "giveaway", "echo", "announce", "an", "anai", "announceai", "sayai", "embedai", "reband", "spam", "suggest", "suggestai", "suggestchannel", "ttt", "tttp", "tttmode", "guessstart", "guess", "guesshint", "guessstop", "guessleaderboard", "guesslb", "guessdaily", "vouch", "vouches", "leaderboard", "lb", "top", "vouchchannel"}),
     ("🛠️ Utility & Info", {"userinfo", "avatar", "roleinfo", "serverinfo", "ping", "nick", "snipe", "cs", "history", "sync", "rc", "banner", "steal", "help", "commands"}),
@@ -1870,6 +1870,7 @@ async def on_ready():
   from cogs.analytics import (
     _send_startup_health_embed,
     auto_backup_worker,
+    daily_checkup_worker,
     dashboard_heartbeat_worker,
   )
   from cogs.games import restore_active_polls
@@ -1911,6 +1912,8 @@ async def on_ready():
     bot._dashboard_heartbeat_task = asyncio.create_task(dashboard_heartbeat_worker())
   if not hasattr(bot, "_auto_backup_task") or bot._auto_backup_task.done():
     bot._auto_backup_task = asyncio.create_task(auto_backup_worker())
+  if not hasattr(bot, "_daily_checkup_task") or bot._daily_checkup_task.done():
+    bot._daily_checkup_task = asyncio.create_task(daily_checkup_worker())
   if not getattr(bot, "_startup_health_sent", False):
     bot._startup_health_sent = True
     asyncio.create_task(_send_startup_health_embed())
@@ -2060,6 +2063,16 @@ ERROR_ALERT_COOLDOWN_SECONDS = 60
 
 _error_alert_last_sent: dict[tuple[str, str], float] = {}
 
+_runtime_error_events: list[tuple[float, str, str, str]] = []
+
+def record_runtime_error(source: str, error_type: str, message: str) -> None:
+  """Record sanitized runtime errors for the 24-hour automated health checkup."""
+  now = time.time()
+  _runtime_error_events.append((now, str(source)[:80], str(error_type)[:60], str(message)[:240]))
+  cutoff = now - 86400
+  while len(_runtime_error_events) > 50 or (_runtime_error_events and _runtime_error_events[0][0] < cutoff):
+    _runtime_error_events.pop(0)
+
 async def _send_owner_error_alert(
   command_name: str,
   error: BaseException,
@@ -2070,16 +2083,7 @@ async def _send_owner_error_alert(
   source: str = "prefix",
 ) -> None:
   """DM the Main Owner (and log channel for prefix errors) on unexpected command bugs/errors only."""
-  enabled, owner_id = database._get_error_alert_settings()
-  if not enabled:
-    return
   err_type = type(error).__name__
-  now = time.time()
-  cooldown_key = (str(command_name), err_type)
-  if now - _error_alert_last_sent.get(cooldown_key, 0.0) < ERROR_ALERT_COOLDOWN_SECONDS:
-    return
-  _error_alert_last_sent[cooldown_key] = now
-
   raw_msg = str(error).strip() or "No error message provided."
   try:
     from cogs.ai_assistant import _sanitize_ai_error_text
@@ -2087,6 +2091,16 @@ async def _send_owner_error_alert(
   except Exception:
     safe_msg = raw_msg
   safe_msg = safe_msg[:1000]
+  record_runtime_error(f"{source}:{command_name}", err_type, safe_msg)
+
+  enabled, owner_id = database._get_error_alert_settings()
+  if not enabled:
+    return
+  now = time.time()
+  cooldown_key = (str(command_name), err_type)
+  if now - _error_alert_last_sent.get(cooldown_key, 0.0) < ERROR_ALERT_COOLDOWN_SECONDS:
+    return
+  _error_alert_last_sent[cooldown_key] = now
 
   embed = discord.Embed(
     title="🚨 Command Bug / Error Alert",
