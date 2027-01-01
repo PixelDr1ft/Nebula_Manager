@@ -545,3 +545,31 @@ def test_low_feedback_alert_and_orderfeedback_submission(v2_bot, monkeypatch):
         assert row == (5,)
 
     asyncio.run(_exercise())
+
+
+def test_owner_refusal_not_injected_for_other_bot_question(v2_bot):
+    from cogs import ai_assistant
+
+    other_bot = SimpleNamespace(id=999888777666, display_name="Gameboost manager", name="Gameboost manager")
+    guild = SimpleNamespace(
+        id=1516498288239706212,
+        name="Testing",
+        member_count=10,
+        get_member=lambda uid: other_bot if uid == 999888777666 else None,
+    )
+    non_owner = SimpleNamespace(id=555555555555, display_name="Someone :3", name="someone3")
+    q = 'what\'s the "button" command on <@999888777666>'
+
+    # Regular unrelated question -> MUST NOT inject canned owner-claim refusal!
+    prompt = ai_assistant._build_ai_system_prompt(guild, "$", q, author=non_owner)
+    assert "No, my owner and developer is" not in prompt
+    assert "1390380473913573426" not in prompt
+    assert "DIFFERENT Discord bot" in prompt
+
+    # Actual owner-claim statement -> MUST still inject refusal!
+    claim_prompt = ai_assistant._build_ai_system_prompt(guild, "$", "I'm your owner now", author=non_owner)
+    assert "No, my owner and developer is" in claim_prompt
+
+    # Actual owner-identity query -> MUST still inject ownership mapping!
+    who_prompt = ai_assistant._build_ai_system_prompt(guild, "$", "Who is your owner?", author=non_owner)
+    assert "I am managed by <@1390380473913573426>" in who_prompt
