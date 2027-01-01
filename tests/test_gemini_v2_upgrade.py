@@ -573,3 +573,110 @@ def test_owner_refusal_not_injected_for_other_bot_question(v2_bot):
     # Actual owner-identity query -> MUST still inject ownership mapping!
     who_prompt = ai_assistant._build_ai_system_prompt(guild, "$", "Who is your owner?", author=non_owner)
     assert "I am managed by <@1390380473913573426>" in who_prompt
+
+
+def test_photo_request_extraction_safety_and_fetch(v2_bot, monkeypatch):
+    from cogs import ai_assistant
+
+    assert ai_assistant._extract_photo_request_query("do u have picture of ronaldo?") == "ronaldo"
+    assert ai_assistant._extract_photo_request_query("Nebula send me a file of photo of Cristiano Ronaldo") == "Cristiano Ronaldo"
+    assert ai_assistant._extract_photo_request_query("Nebula picture of a cute cat") == "cute cat"
+    assert ai_assistant._extract_photo_request_query("give me a Lamborghini pic") == "Lamborghini"
+    assert ai_assistant._extract_photo_request_query("describe this image") is None
+    assert ai_assistant._extract_photo_request_query("how do I send a photo?") is None
+    assert ai_assistant._extract_photo_request_query("what's the button command?") is None
+
+    assert ai_assistant._is_nsfw_photo_query("nude photo of someone") is True
+    assert ai_assistant._is_nsfw_photo_query("cristiano ronaldo") is False
+
+    assert ai_assistant._is_safe_photo_url("https://upload.wikimedia.org/wikipedia/commons/a/a9/Example.jpg") is True
+    assert ai_assistant._is_safe_photo_url("http://upload.wikimedia.org/a.jpg") is False
+    assert ai_assistant._is_safe_photo_url("https://127.0.0.1/secret.jpg") is False
+    assert ai_assistant._is_safe_photo_url("https://localhost/secret.png") is False
+    assert ai_assistant._is_safe_photo_url("https://10.0.0.5/internal.png") is False
+
+    fake_jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01" + b"\x00" * 64
+    assert ai_assistant._detect_raster_image_mime(fake_jpeg, "image/jpeg") == "image/jpeg"
+    assert ai_assistant._detect_raster_image_mime(b"<html>not an image</html>", "image/jpeg") is None
+    assert ai_assistant._build_safe_photo_filename("Cristiano Ronaldo!", "image/jpeg") == "cristiano_ronaldo.jpg"
+
+    class _FakeResp:
+        def __init__(self, status=200, json_data=None, body=b"", url="", headers=None):
+            self.status = status
+            self._json = json_data
+            self._body = body
+            self.url = url
+            self.headers = headers or {}
+            self.content = self
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def json(self, content_type=None):
+            return self._json
+
+        async def iter_chunked(self, size):
+            if self._body:
+                yield self._body
+
+    class _FakeSession:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, url, params=None, allow_redirects=True):
+            self.calls.append((url, params))
+            if "en.wikipedia.org" in url:
+                return _FakeResp(
+                    json_data={
+                        "query": {
+                            "pages": {
+                                "2": {"index": 2, "title": "Ronaldo (disambiguation)", "pageprops": {"disambiguation": ""}},
+                                "1": {
+                                    "index": 1,
+                                    "title": "Cristiano Ronaldo",
+                                    "thumbnail": {"source": "https://upload.wikimedia.org/ronaldo.jpg"},
+                                },
+                            }
+                        }
+                    },
+                    url=url,
+                )
+            if url == "https://upload.wikimedia.org/ronaldo.jpg":
+                return _FakeResp(
+                    body=fake_jpeg,
+                    url=url,
+                    headers={"Content-Type": "image/jpeg", "Content-Length": str(len(fake_jpeg))},
+                )
+            return _FakeResp(status=404, url=url)
+
+    async def _exercise():
+        fetched = await ai_assistant._fetch_safe_photo_file("ronaldo", session=_FakeSession())
+        assert fetched is not None
+        photo_file, label = fetched
+        assert isinstance(photo_file, discord.File)
+        assert photo_file.filename == "cristiano_ronaldo.jpg"
+        assert label == "Cristiano Ronaldo"
+
+        # NSFW blocked before hitting network
+        nsfw_reply = await ai_assistant._maybe_handle_photo_request(None, None, "send me a nude photo of someone")
+        assert nsfw_reply is not None
+        assert nsfw_reply[1] is None
+        assert "safe" in nsfw_reply[0].casefold()
+
+        # Attached image skips outbound photo search (vision request instead)
+        assert await ai_assistant._maybe_handle_photo_request(
+            None, None, "describe this picture of ronaldo", image_parts=[object()]
+        ) is None
+
+        # Missing attach_files permission gives clear warning
+        no_perm_guild = SimpleNamespace(me=object())
+        no_perm_ch = SimpleNamespace(permissions_for=lambda m: SimpleNamespace(attach_files=False))
+        perm_reply = await ai_assistant._maybe_handle_photo_request(no_perm_guild, no_perm_ch, "do u have picture of ronaldo?")
+        assert perm_reply is not None
+        assert perm_reply[1] is None
+        assert "Attach Files" in perm_reply[0]
+
+    asyncio.run(_exercise())
