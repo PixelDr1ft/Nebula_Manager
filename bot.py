@@ -1806,6 +1806,19 @@ async def on_message(message):
                 )
                 return
               chat_ctx = await bot.get_context(message)
+              photo_result = await _ai_mod._maybe_handle_photo_request(
+                message.guild,
+                message.channel,
+                effective_prompt,
+                image_parts=image_parts,
+              )
+              if photo_result is not None:
+                photo_text, photo_file = photo_result
+                reply_kwargs = {"allowed_mentions": reply_allowed_mentions}
+                if photo_file is not None:
+                  reply_kwargs["file"] = photo_file
+                await message.reply(photo_text, **reply_kwargs)
+                return
               ai_reply = await _ai_mod._run_ai_completion(
                 message.guild,
                 effective_prompt,
