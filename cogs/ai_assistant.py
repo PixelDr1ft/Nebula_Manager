@@ -421,6 +421,13 @@ async def _maybe_handle_photo_request(
   subject = _extract_photo_request_query(prompt)
   if not subject:
     return None
+  gid = getattr(guild, "id", None) if guild is not None else None
+  if gid and not database.ai_photo_is_enabled(gid):
+    active_prefix = _get_active_prefix(gid)
+    return (
+      f"📷 Safe photo replies are currently disabled in this server. Use `{active_prefix}onphoto` to re-enable them.",
+      None,
+    )
   if _is_nsfw_photo_query(prompt) or _is_nsfw_photo_query(subject):
     return "I can only share safe, appropriate images.", None
   if not _bot_can_attach_files(guild, channel):
@@ -3062,6 +3069,71 @@ class AIAssistantCog(commands.Cog):
       embed.add_field(name="Status", value="🔴 Disabled", inline=True)
       embed.set_footer(text="Nebula Manager • AI Assistant Control")
       await ctx.reply(embed=embed, mention_author=False)
+
+    @commands.command(name="offphoto", description="Main Owner: disable safe photo/image file replies in this server.")
+    @commands.guild_only()
+    async def off_photo(self, ctx: commands.Context):
+      """Disable safe photo/image file replies server-wide without turning off AI chat."""
+      if not is_main_owner(ctx.author):
+        ctx._nebula_denied = True
+        denied = discord.Embed(
+          title="⛔ Permission Denied",
+          description="Only the **Main Owner** can enable or disable photo replies.",
+          colour=_theme_colour("danger"),
+        )
+        denied.set_footer(text="Nebula Manager • AI Access Control")
+        return await _send_ai_status_reply(ctx, embed=denied)
+
+      active_prefix = _get_active_prefix(ctx.guild.id)
+      database.set_ai_photo_enabled(ctx.guild.id, False)
+      embed = discord.Embed(
+        title="📷 Photo Replies Disabled",
+        description=(
+          "Safe photo/image file replies are now **disabled** for this server.\n\n"
+          "• Normal AI text chat, moderation commands, tickets, and orders continue working normally.\n"
+          f"• Use `{active_prefix}onphoto` to turn safe photo replies back on.\n\n"
+          "*Saved persistently — this setting will survive bot restarts.*"
+        ),
+        colour=_theme_colour("danger"),
+        timestamp=discord.utils.utcnow(),
+      )
+      embed.add_field(name="Updated by", value=ctx.author.mention, inline=True)
+      embed.add_field(name="Status", value="🔴 Disabled", inline=True)
+      embed.set_footer(text="Nebula Manager • AI Photo Control")
+      await _send_ai_status_reply(ctx, embed=embed)
+
+    @commands.command(name="onphoto", description="Main Owner: enable safe photo/image file replies in this server.")
+    @commands.guild_only()
+    async def on_photo(self, ctx: commands.Context):
+      """Enable safe photo/image file replies server-wide (SFW filter always remains active)."""
+      if not is_main_owner(ctx.author):
+        ctx._nebula_denied = True
+        denied = discord.Embed(
+          title="⛔ Permission Denied",
+          description="Only the **Main Owner** can enable or disable photo replies.",
+          colour=_theme_colour("danger"),
+        )
+        denied.set_footer(text="Nebula Manager • AI Access Control")
+        return await _send_ai_status_reply(ctx, embed=denied)
+
+      active_prefix = _get_active_prefix(ctx.guild.id)
+      database.set_ai_photo_enabled(ctx.guild.id, True)
+      embed = discord.Embed(
+        title="📷 Photo Replies Enabled",
+        description=(
+          "Safe photo/image file replies are now **enabled** for this server.\n\n"
+          "• Nebula will attach safe (SFW) photo files when requested via `@Nebula`, `Nebula`, `$ai`, or `/ai`.\n"
+          "• Explicit/NSFW/18+ photos remain blocked automatically.\n"
+          f"• Use `{active_prefix}offphoto` to turn photo replies off.\n\n"
+          "*Saved persistently — this setting will survive bot restarts.*"
+        ),
+        colour=_theme_colour("success"),
+        timestamp=discord.utils.utcnow(),
+      )
+      embed.add_field(name="Updated by", value=ctx.author.mention, inline=True)
+      embed.add_field(name="Status", value="🟢 Enabled", inline=True)
+      embed.set_footer(text="Nebula Manager • AI Photo Control")
+      await _send_ai_status_reply(ctx, embed=embed)
 
     @commands.hybrid_command(name="aistatus", description="Show the current AI assistant status, active model, and disabled channels/categories.")
     @commands.guild_only()

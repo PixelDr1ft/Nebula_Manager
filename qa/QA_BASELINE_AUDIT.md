@@ -1,7 +1,7 @@
 # Nebula Manager — Phase 4 QA Baseline Audit
 
 - **Source:** `Nebula_manager.py`
-- **Total Commands:** 255 (133 prefix, 98 hybrid, 24 slash)
+- **Total Commands:** 257 (135 prefix, 98 hybrid, 24 slash)
 - **Event Handlers:** 6
 - **UI Views & Modals:** 43
 - **Background Tasks:** 12
@@ -9,9 +9,9 @@
 
 ## Events
 - `on_message` (line 1513)
-- `on_ready` (line 1868)
-- `on_command_error` (line 1949)
-- `on_guild_join` (line 2242)
+- `on_ready` (line 1881)
+- `on_command_error` (line 1962)
+- `on_guild_join` (line 2255)
 - `on_raw_reaction_add` (line 3920)
 - `on_raw_reaction_remove` (line 3948)
 
@@ -34,8 +34,8 @@
 - `HelpCommandSelectView` (discord.ui.View, line 628)
 - `LegacyEmbedPager` (discord.ui.View, line 743)
 - `HelpPager` (discord.ui.View, line 784)
-- `AIResponseLayoutView` (discord.ui.LayoutView, line 1974)
-- `TicketAISummaryLayoutView` (discord.ui.LayoutView, line 2113)
+- `AIResponseLayoutView` (discord.ui.LayoutView, line 2364)
+- `TicketAISummaryLayoutView` (discord.ui.LayoutView, line 2503)
 - `UserInfoView` (discord.ui.View, line 34)
 - `AuditLogPagerView` (discord.ui.View, line 150)
 - `HealthRefreshView` (discord.ui.View, line 675)
@@ -77,7 +77,7 @@
 ## SQLite Tables
 `action_log_channels`, `active_polls`, `activity_config`, `activity_roles`, `activity_stats`, `afk_status`, `ai_chat_history`, `ai_disabled_targets`, `ai_settings`, `autoreactors`, `autoresets`, `autoresponders`, `blocked_terms`, `bot_log_channels`, `command_roles`, `command_usage_stats`, `custom_command_aliases`, `edited_message_cache`, `error_alert_config`, `giveaway_entries`, `giveaways`, `guild_settings`, `litecoin_addresses`, `lockdown_snapshots`, `locked_commands`, `mass_vacation_snapshots`, `moderator_action_stats`, `nebula_audit_events`, `number_guess_cooldowns`, `number_guess_daily`, `number_guess_games`, `number_guess_points`, `number_guess_scores`, `number_guess_wins`, `order_dm_preferences`, `order_feedback`, `order_ticket_staff`, `order_transfers`, `poll_votes`, `reaction_roles`, `reminders`, `restock_history`, `restock_role_settings`, `restock_settings`, `role_messages`, `shop_blacklist`, `shop_inventory`, `shop_orders`, `shop_payments`, `shop_promo_rules`, `sticky_messages`, `stupid_messages`, `suggestion_settings`, `tempbans`, `temporary_roles`, `ticket_activity`, `ticket_alert_history`, `ticket_banners`, `ticket_config`, `ticket_feedback`, `ticket_hold`, `ticket_kind_categories`, `ticket_ping_cooldowns`, `ticket_ping_roles`, `ticket_settings`, `ticket_staff_activity`, `ticket_staff_performance_events`, `ticket_staff_performance_settings`, `tickets`, `ttt_player_stats`, `ttt_settings`, `ultraimmune_roles`, `vacation_snapshots`, `welcome_preferences`
 
-## Command Inventory (255)
+## Command Inventory (257)
 | Name | Type | Aliases | Params | Permission | Category |
 |---|---|---|---|---|---|
 | `addy` | hybrid | - | member | `use_application_commands` | 💰 Litecoin |
@@ -226,6 +226,8 @@
 | `munvac` | prefix | - | - | `moderate_members` | Uncategorized |
 | `mute` | prefix | - | member, duration, reason | `moderate_members` | 🛡️ Moderation |
 | `mvac` | prefix | - | - | `moderate_members` | Uncategorized |
+| `offphoto` | prefix | - | - | `administrator` | ⚙️ Automation & Setup |
+| `onphoto` | prefix | - | - | `administrator` | ⚙️ Automation & Setup |
 | `ordercancel` | prefix | - | order_id, reason | `manage_channels` | 🛒 Shop & Orders |
 | `orderfeedback` | prefix | - | order_id, rating, comment | `use_application_commands` | 🛒 Shop & Orders |
 | `orderinfo` | prefix | - | order_id | `manage_channels` | 🛒 Shop & Orders |

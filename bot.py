@@ -412,7 +412,7 @@ def command_default_permission(command: commands.Command) -> str:
     "close": "manage_channels", "cancelclose": "manage_channels", "transcript": "manage_channels", "ticketai": "manage_channels", "summaryai": "manage_channels", "claim": "manage_channels",
     "unclaim": "manage_channels", "alert": "manage_channels", "alertlog": "manage_channels",
     "alertstats": "manage_channels", "hold": "manage_channels",
-    "aion": "administrator", "aioff": "administrator", "aistatus": "manage_guild", "tttmode": "administrator",
+    "aion": "administrator", "aioff": "administrator", "offphoto": "administrator", "onphoto": "administrator", "aistatus": "manage_guild", "tttmode": "administrator",
     "forcestop": "administrator", "forceon": "administrator", "auditclear": "administrator",
     "spam": "administrator",
   }
@@ -1261,7 +1261,7 @@ async def help(ctx, *, category: Optional[str] = None):
     ("🛒 Shop & Orders", {"restockchannel", "restockrole", "restock", "restockai", "shophealthai", "order", "orderpanel", "orderinfo", "ordercancel", "orderdone", "orderlist", "orderstatus", "orderstats", "myorders", "ordersearch", "orderhistory", "orderfeedback", "customer", "blacklist", "unblacklist", "blacklistcheck", "paymentadd", "paymenthistory", "paymentremove", "setorderpriority", "stopdmorder", "startdmorder", "dmorderstatus", "exchangepanel"}),
     ("💰 Litecoin", {"setaddy", "setaddress", "addy", "mybal", "bal", "ltcprice"}),
     ("📊 Logging & Analytics", {"modchannel", "rolechannel", "modstats", "cmndstats", "cmdstats", "commandstats", "auditlog", "auditsearch", "auditai", "auditclear", "staffperformance", "staffstats", "staffleaderboard", "staffreport", "staffcompare", "staffhistory", "alertlog", "alertstats", "stats", "boosts", "checkup"}),
-    ("⚙️ Automation & Setup", {"aion", "aioff", "aistatus", "prefix", "brandname", "footertext", "commandalias", "commandlock", "commandunlock", "filter", "modlog", "welcome", "welcomeoff", "welcometext", "welcomeconfig", "autorole", "autoreset", "setlogchannel", "botconfig", "botstatus", "autoreact", "autoresponder", "sticky", "unsticky", "remind"}),
+    ("⚙️ Automation & Setup", {"aion", "aioff", "offphoto", "onphoto", "aistatus", "prefix", "brandname", "footertext", "commandalias", "commandlock", "commandunlock", "filter", "modlog", "welcome", "welcomeoff", "welcometext", "welcomeconfig", "autorole", "autoreset", "setlogchannel", "botconfig", "botstatus", "autoreact", "autoresponder", "sticky", "unsticky", "remind"}),
     ("🎮 Games & Community", {"ai", "rr", "poll", "pollai", "giveaway", "echo", "announce", "an", "anai", "announceai", "sayai", "embedai", "reband", "spam", "suggest", "suggestai", "suggestchannel", "ttt", "tttp", "tttmode", "guessstart", "guess", "guesshint", "guessstop", "guessleaderboard", "guesslb", "guessdaily", "vouch", "vouches", "leaderboard", "lb", "top", "vouchchannel"}),
     ("🛠️ Utility & Info", {"userinfo", "avatar", "roleinfo", "serverinfo", "ping", "nick", "snipe", "cs", "history", "sync", "rc", "banner", "steal", "help", "commands"}),
   ]

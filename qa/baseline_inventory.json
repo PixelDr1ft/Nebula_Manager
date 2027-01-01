@@ -1,8 +1,8 @@
 {
   "source_file": "Nebula_manager.py",
   "counts": {
-    "total_commands": 255,
-    "prefix": 133,
+    "total_commands": 257,
+    "prefix": 135,
     "hybrid": 98,
     "slash": 24,
     "events": 6,
@@ -49,7 +49,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Ask the configured AI assistant a question.",
-      "lineno": 2810
+      "lineno": 3275
     },
     {
       "name": "aioff",
@@ -62,7 +62,7 @@
       "category": "\u2699\ufe0f Automation & Setup",
       "default_permission": "administrator",
       "description": "Main Owner: disable AI server-wide, or in a specific #channel / channel ID / category ID.",
-      "lineno": 2618
+      "lineno": 3018
     },
     {
       "name": "aion",
@@ -75,7 +75,7 @@
       "category": "\u2699\ufe0f Automation & Setup",
       "default_permission": "administrator",
       "description": "Main Owner: enable the AI assistant for the server or a specific channel/category.",
-      "lineno": 2537
+      "lineno": 2937
     },
     {
       "name": "aistatus",
@@ -86,7 +86,7 @@
       "category": "\u2699\ufe0f Automation & Setup",
       "default_permission": "manage_guild",
       "description": "Show the current AI assistant status, active model, and disabled channels/categories.",
-      "lineno": 2674
+      "lineno": 3139
     },
     {
       "name": "auditclear",
@@ -1353,7 +1353,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Clear your recent AI chat memory in this channel.",
-      "lineno": 2796
+      "lineno": 3261
     },
     {
       "name": "alert",
@@ -1416,7 +1416,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "mention_everyone",
       "description": "Use AI to write and post an @everyone announcement.",
-      "lineno": 2209
+      "lineno": 2609
     },
     {
       "name": "auditai",
@@ -1429,7 +1429,7 @@
       "category": "\ud83d\udcca Logging & Analytics",
       "default_permission": "view_audit_log",
       "description": "Ask AI to summarize or analyze recent permanent audit history.",
-      "lineno": 2416
+      "lineno": 2816
     },
     {
       "name": "autoreact",
@@ -1629,7 +1629,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "manage_messages",
       "description": "Use AI to write and send a polished purple embed anonymously.",
-      "lineno": 2377
+      "lineno": 2777
     },
     {
       "name": "erroralert",
@@ -1640,7 +1640,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Show whether owner DM bug/error alerts are ON or OFF.",
-      "lineno": 2141
+      "lineno": 2154
     },
     {
       "name": "erroralertoff",
@@ -1651,7 +1651,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Turn OFF owner DM alerts for command bugs/errors.",
-      "lineno": 2163
+      "lineno": 2176
     },
     {
       "name": "erroralerton",
@@ -1662,7 +1662,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Turn ON owner DM alerts for command bugs/errors.",
-      "lineno": 2156
+      "lineno": 2169
     },
     {
       "name": "footertext",
@@ -1688,7 +1688,7 @@
       "category": "Uncategorized",
       "default_permission": "administrator",
       "description": "",
-      "lineno": 2385
+      "lineno": 2398
     },
     {
       "name": "forcestop",
@@ -1699,7 +1699,7 @@
       "category": "Uncategorized",
       "default_permission": "administrator",
       "description": "",
-      "lineno": 2375
+      "lineno": 2388
     },
     {
       "name": "guessdaily",
@@ -1770,7 +1770,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Owner only: make the bot leave a server by ID.",
-      "lineno": 2231
+      "lineno": 2244
     },
     {
       "name": "lockdown",
@@ -1845,6 +1845,28 @@
       "default_permission": "moderate_members",
       "description": "",
       "lineno": 2073
+    },
+    {
+      "name": "offphoto",
+      "callback": "off_photo",
+      "type": "prefix",
+      "aliases": [],
+      "params": [],
+      "category": "\u2699\ufe0f Automation & Setup",
+      "default_permission": "administrator",
+      "description": "Main Owner: disable safe photo/image file replies in this server.",
+      "lineno": 3074
+    },
+    {
+      "name": "onphoto",
+      "callback": "on_photo",
+      "type": "prefix",
+      "aliases": [],
+      "params": [],
+      "category": "\u2699\ufe0f Automation & Setup",
+      "default_permission": "administrator",
+      "description": "Main Owner: enable safe photo/image file replies in this server.",
+      "lineno": 3106
     },
     {
       "name": "ordercancel",
@@ -2079,7 +2101,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Use AI to turn rough notes into a live numbered poll.",
-      "lineno": 2278
+      "lineno": 2678
     },
     {
       "name": "prefix",
@@ -2183,7 +2205,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_messages",
       "description": "Use AI to format rough notes into a restock announcement and post it.",
-      "lineno": 2330
+      "lineno": 2730
     },
     {
       "name": "restockchannel",
@@ -2288,7 +2310,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "manage_messages",
       "description": "Use AI to write and send a polished message anonymously.",
-      "lineno": 2184
+      "lineno": 2584
     },
     {
       "name": "serverinvite",
@@ -2301,7 +2323,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Owner only: DM a temporary 1-use invite link for a server if permitted.",
-      "lineno": 2198
+      "lineno": 2211
     },
     {
       "name": "servers",
@@ -2314,7 +2336,7 @@
       "category": "Uncategorized",
       "default_permission": "use_application_commands",
       "description": "Owner only: list every server the bot is currently in.",
-      "lineno": 2172
+      "lineno": 2185
     },
     {
       "name": "setlogchannel",
@@ -2353,7 +2375,7 @@
       "category": "\ud83d\uded2 Shop & Orders",
       "default_permission": "manage_guild",
       "description": "Generate an AI executive health report for Nebula Shop orders, tickets, and restocks.",
-      "lineno": 2721
+      "lineno": 3186
     },
     {
       "name": "slowmodeoff",
@@ -2544,7 +2566,7 @@
       "category": "\ud83c\udfae Games & Community",
       "default_permission": "use_application_commands",
       "description": "Use AI to format and structure your suggestion before posting it.",
-      "lineno": 2243
+      "lineno": 2643
     },
     {
       "name": "ticketai",
@@ -2559,7 +2581,7 @@
       "category": "\ud83c\udf9f\ufe0f Tickets",
       "default_permission": "manage_channels",
       "description": "Generate an AI staff summary of the current open ticket without closing it.",
-      "lineno": 2466
+      "lineno": 2866
     },
     {
       "name": "ticketcategory",
@@ -3239,17 +3261,17 @@
     },
     {
       "name": "on_ready",
-      "lineno": 1868,
+      "lineno": 1881,
       "file": "bot.py"
     },
     {
       "name": "on_command_error",
-      "lineno": 1949,
+      "lineno": 1962,
       "file": "bot.py"
     },
     {
       "name": "on_guild_join",
-      "lineno": 2242,
+      "lineno": 2255,
       "file": "bot.py"
     },
     {
@@ -3310,7 +3332,7 @@
       "bases": [
         "discord.ui.LayoutView"
       ],
-      "lineno": 1974,
+      "lineno": 2364,
       "components": []
     },
     {
@@ -3318,7 +3340,7 @@
       "bases": [
         "discord.ui.LayoutView"
       ],
-      "lineno": 2113,
+      "lineno": 2503,
       "components": []
     },
     {

@@ -672,11 +672,77 @@ def test_photo_request_extraction_safety_and_fetch(v2_bot, monkeypatch):
         ) is None
 
         # Missing attach_files permission gives clear warning
-        no_perm_guild = SimpleNamespace(me=object())
+        no_perm_guild = SimpleNamespace(id=1516498288239706212, me=object())
         no_perm_ch = SimpleNamespace(permissions_for=lambda m: SimpleNamespace(attach_files=False))
         perm_reply = await ai_assistant._maybe_handle_photo_request(no_perm_guild, no_perm_ch, "do u have picture of ronaldo?")
         assert perm_reply is not None
         assert perm_reply[1] is None
         assert "Attach Files" in perm_reply[0]
+
+    asyncio.run(_exercise())
+
+
+def test_offphoto_and_onphoto_commands_and_persistence(v2_bot, monkeypatch):
+    import database
+    from cogs import ai_assistant
+
+    gid = 1516498288239706212
+    assert database.ai_photo_is_enabled(gid) is True
+
+    # Turning off photo replies preserves AI server enabled flag
+    database.set_ai_photo_enabled(gid, False)
+    assert database.ai_photo_is_enabled(gid) is False
+    assert database.ai_server_is_enabled(gid) is True
+
+    async def _exercise():
+        guild = SimpleNamespace(id=gid, owner_id=1390380473913573426, me=object())
+        channel = SimpleNamespace(permissions_for=lambda m: SimpleNamespace(attach_files=True))
+
+        # Disabled -> refuses photo request without fetching
+        off_reply = await ai_assistant._maybe_handle_photo_request(guild, channel, "do u have picture of ronaldo?")
+        assert off_reply is not None
+        assert off_reply[1] is None
+        assert "onphoto" in off_reply[0]
+
+        # NSFW still blocked even when offphoto or onphoto
+        nsfw_off = await ai_assistant._maybe_handle_photo_request(guild, channel, "send me a nude photo")
+        assert nsfw_off is not None and nsfw_off[1] is None and "safe" in nsfw_off[0].casefold()
+
+        # Non-owner denied on offphoto and onphoto
+        cog = v2_bot.bot.get_cog("AIAssistantCog")
+        assert cog is not None
+        sent_embeds = []
+
+        async def _fake_send(ctx, *, embed):
+            sent_embeds.append(embed)
+
+        monkeypatch.setattr(ai_assistant, "_send_ai_status_reply", _fake_send)
+
+        non_owner_ctx = SimpleNamespace(
+            guild=guild,
+            author=SimpleNamespace(id=555555555555, mention="<@555555555555>", guild=guild),
+            _nebula_denied=False,
+        )
+        await cog.on_photo.callback(cog, non_owner_ctx)
+        assert non_owner_ctx._nebula_denied is True
+        assert database.ai_photo_is_enabled(gid) is False
+        assert "Permission Denied" in sent_embeds[-1].title
+
+        # Owner can re-enable via onphoto and disable via offphoto
+        owner_ctx = SimpleNamespace(
+            guild=guild,
+            author=SimpleNamespace(id=1390380473913573426, mention="<@1390380473913573426>", guild=guild),
+            _nebula_denied=False,
+        )
+        await cog.on_photo.callback(cog, owner_ctx)
+        assert database.ai_photo_is_enabled(gid) is True
+        assert "Enabled" in sent_embeds[-1].title
+
+        await cog.off_photo.callback(cog, owner_ctx)
+        assert database.ai_photo_is_enabled(gid) is False
+        assert "Disabled" in sent_embeds[-1].title
+
+        # Leave enabled for any subsequent tests
+        database.set_ai_photo_enabled(gid, True)
 
     asyncio.run(_exercise())
