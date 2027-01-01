@@ -215,8 +215,10 @@ def init_database(conn: sqlite3.Connection) -> None:
         # Persistent AI assistant enabled/disabled status per server & per channel/category.
         conn.execute("""CREATE TABLE IF NOT EXISTS ai_settings (
           guild_id INTEGER PRIMARY KEY,
-          enabled INTEGER NOT NULL DEFAULT 1
+          enabled INTEGER NOT NULL DEFAULT 1,
+          photo_enabled INTEGER NOT NULL DEFAULT 1
         )""")
+        _ensure_column(conn, "ai_settings", "photo_enabled", "INTEGER NOT NULL DEFAULT 1")
         conn.execute("""CREATE TABLE IF NOT EXISTS ai_disabled_targets (
           guild_id INTEGER NOT NULL,
           target_id INTEGER NOT NULL,
@@ -780,6 +782,27 @@ def set_ai_enabled(guild_id: int, enabled: bool) -> None:
     db.execute(
         "INSERT INTO ai_settings (guild_id, enabled) VALUES (?, ?) "
         "ON CONFLICT(guild_id) DO UPDATE SET enabled=excluded.enabled",
+        (guild_id, 1 if enabled else 0),
+    )
+    db.commit()
+
+
+def ai_photo_is_enabled(guild_id: Optional[int]) -> bool:
+    if not guild_id:
+        return True
+    row = db.execute(
+        "SELECT photo_enabled FROM ai_settings WHERE guild_id=?",
+        (guild_id,),
+    ).fetchone()
+    if not row or row[0] is None:
+        return True
+    return bool(row[0])
+
+
+def set_ai_photo_enabled(guild_id: int, enabled: bool) -> None:
+    db.execute(
+        "INSERT INTO ai_settings (guild_id, enabled, photo_enabled) VALUES (?, 1, ?) "
+        "ON CONFLICT(guild_id) DO UPDATE SET photo_enabled=excluded.photo_enabled",
         (guild_id, 1 if enabled else 0),
     )
     db.commit()
